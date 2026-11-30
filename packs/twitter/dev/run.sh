@@ -159,7 +159,9 @@ print(m['base'], ','.join(m['expect_failing']))")
     (cd "$ROOT" && git apply --check --directory="packs/twitter/reference/$base" "packs/twitter/mutants/$name.patch") \
       || { echo "  $name: does not apply from the repo root with --directory"; FAILURES=$((FAILURES + 1)); }
     if [[ -z $ids ]]; then
-      echo "  $name (base $base): applies; names no pytest test, UNVERIFIED here (see notes)"; continue
+      if [[ $name == breaking_migration ]]; then echo "  $name (base $base): applies; no pytest test, checked by 'run.sh rollout'"
+      else echo "  $name (base $base): applies; no pytest test (load threshold), UNVERIFIED here"; fi
+      continue
     fi
     build "$work" "mut-$name"
     up "mut-$name" "mut-$name"
