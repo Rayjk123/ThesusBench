@@ -124,7 +124,7 @@ Per layer:
 - **G5** `uv run pytest tests/grader/test_lib.py`: 23 passed.
 
 **Current:** `uv run pytest tests/grader -q` -> `105 passed in 150.47s` (about 2.5 min, mostly the
-fake-app runs, each spawning pytest + 4 xdist workers). `uv run pytest` (whole repo) also passes.
+fake-app runs, each spawning pytest + 4 xdist workers). `uv run pytest` (whole repo) -> `108 passed in 150.28s`.
 
 ## Blocked / not done
 
