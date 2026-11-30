@@ -1,0 +1,29 @@
+# Verdaccio as a read-only caching proxy of registry.npmjs.org. No allowlist.
+storage: /verdaccio/storage/data
+plugins: /verdaccio/plugins
+auth:
+  htpasswd:
+    file: /verdaccio/storage/htpasswd
+    max_users: -1          # no sign-ups
+uplinks:
+  npmjs:
+    url: https://registry.npmjs.org/
+    timeout: 60s
+    maxage: 30m
+packages:
+  '@*/*':
+    access: $all
+    publish: theseus-nobody
+    unpublish: theseus-nobody
+    proxy: npmjs
+  '**':
+    access: $all
+    publish: theseus-nobody
+    unpublish: theseus-nobody
+    proxy: npmjs
+server:
+  keepAliveTimeout: 60
+middlewares:
+  audit:
+    enabled: true
+log: { type: stdout, format: pretty, level: http }
