@@ -134,6 +134,10 @@ def test_batches_run_in_order(grade_fake, fake):
     assert ev.index("kill") > max(i for i, e in enumerate(ev) if e == "restore")
     batches = {t["batch"] for t in o.tests}
     assert batches == {"needs_empty", "parallel", "serial"}
+    # exactly the selected tests ran, each once
+    assert sorted(t["id"] for t in o.tests) == sorted(t["id"] for t in o.selected)
+    assert len({t["id"] for t in o.selected}) == len(o.selected)
+    assert o.results_path.name == "03.json"
 
 
 def test_clock_is_reset_after_each_test(grade_fake, fake):

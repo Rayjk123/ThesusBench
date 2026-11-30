@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 import os
-from pathlib import Path
 
 import pytest
 
@@ -51,3 +50,6 @@ def grade_fake(fake, tmp_path):
 
 def by_id(outcome):
     return {t["id"]: t for t in outcome.tests}
+
+# The sample pack holds pack tests for the grader to run, not tests of the grader.
+collect_ignore_glob = ["fixtures/*"]

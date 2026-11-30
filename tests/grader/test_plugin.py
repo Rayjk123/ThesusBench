@@ -355,7 +355,7 @@ def test_active_with_endpoints_env_only(pytester, monkeypatch, tmp_path):
     ep = tmp_path / "endpoints.json"
     ep.write_text(json.dumps({"stack": "s", "lb": "http://127.0.0.1:9", "replicas": {}, "clock_admin": "http://127.0.0.1:9"}))
     monkeypatch.setenv("THESEUS_ENDPOINTS", str(ep))
-    pytester.makepyfile(test_lib="""
+    pytester.makepyfile(test_inner_fixtures="""
         import pytest
         def test_payloads(payloads, unique, eventually):
             assert payloads.sql_injection and len(payloads.oversized(5)) == 5
@@ -418,3 +418,22 @@ def test_persistence_ids_from_ledger(pytester, classify_pack, tmp_path):
     # not selected when persistence isn't requested
     _, d = collect(pytester, classify_pack, 1, "--theseus-suite", "feature", "--theseus-ledger", str(ledger))
     assert not any("persistence" in t["id"] for t in d["selected"])
+
+
+def test_db_readonly_is_opt_in_and_lazy(pytester, classify_pack, tmp_path):
+    ep = tmp_path / "endpoints.json"
+    ep.write_text(json.dumps({"stack": "s", "lb": "http://127.0.0.1:9", "replicas": {},
+                              "clock_admin": "http://127.0.0.1:9",
+                              "postgres_dsn": "postgresql://app:app@127.0.0.1:9/app",
+                              "mongo_url": "mongodb://127.0.0.1:9/app"}))
+    (classify_pack / "stages/01-a/tests/feature/test_kinds.py").write_text(
+        "import pytest\npytestmark = pytest.mark.stage(1)\n"
+        "def test_untouched(db_readonly):\n    pass\n"
+        "def test_pg(db_readonly):\n    db_readonly.postgres.execute('select 1')\n")
+    out = tmp_path / "out"
+    pytester.runpytest("-p", "no:cacheprovider", "--import-mode=importlib", str(classify_pack),
+                       "--theseus-pack", str(classify_pack), "--theseus-stage", "1",
+                       "--theseus-endpoints", str(ep), "--theseus-results", str(out))
+    feat = json.loads((out / "01.json").read_text())["suites"]["feature"]
+    assert feat["passed"] == 1
+    assert [(f["id"], f["kind"]) for f in feat["failures"]] == [("01.feature.pg", "error")]
