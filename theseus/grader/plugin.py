@@ -25,11 +25,18 @@ import httpx
 import pytest
 
 from theseus.grader import results as res
+from theseus.grader._keys import INFO_KEY, STATE_KEY, SUITE_KEY
 from theseus.grader.endpoints import ENV_VAR as ENDPOINTS_ENV
 from theseus.grader.endpoints import endpoints_path, load_endpoints
 from theseus.grader.envadapter import load_adapter
 from theseus.grader.interfaces import ContractViolation
-from theseus.grader.ledger import FileLedger, check_expect, ledger_path, load_expect, record_key
+from theseus.grader.ledger import (
+    FileLedger,
+    check_expect,
+    ledger_path,
+    load_expect,
+    record_key,
+)
 from theseus.grader.selection import (
     BATCHES,
     RESULT_SUITES,
@@ -39,8 +46,6 @@ from theseus.grader.selection import (
     test_info,
 )
 
-INFO_KEY = pytest.StashKey[TestInfo]()
-SUITE_KEY = pytest.StashKey[str]()
 PROP = "theseus"
 
 MARKERS = {
@@ -84,9 +89,10 @@ def pytest_configure(config: pytest.Config) -> None:
         config.addinivalue_line("markers", f"{name}: {doc}")
     state = TheseusState(config)
     config.stash[STATE_KEY] = state
-    from theseus.grader.fixtures import TheseusFixtures
+    from theseus.grader import fixtures
 
-    config.pluginmanager.register(TheseusFixtures(state), "theseus-fixtures")
+    if not config.pluginmanager.is_registered(fixtures):
+        config.pluginmanager.register(fixtures, "theseus-fixtures")
     config.pluginmanager.register(TheseusHooks(state), "theseus-hooks")
 
 
@@ -165,9 +171,6 @@ class TheseusState:
         return self._adapter
 
 
-STATE_KEY = pytest.StashKey[TheseusState]()
-
-
 # ---------------------------------------------------------------------------
 # Generated persistence checks
 # ---------------------------------------------------------------------------
@@ -234,7 +237,9 @@ def classify(excinfo: pytest.ExceptionInfo[BaseException] | None, when: str) -> 
 
 
 def _message(excinfo: pytest.ExceptionInfo[BaseException] | None, rep: pytest.TestReport) -> str:
-    if excinfo is not None:
+    if excinfo is not None and excinfo.errisinstance(ContractViolation):
+        text = str(excinfo.value)
+    elif excinfo is not None:
         text = excinfo.exconly()
     else:
         text = str(getattr(rep, "longreprtext", "") or "")

@@ -58,7 +58,7 @@ odd_unicode: list[str] = [
     "é́́",                   # stacked combining accents
     "\U0001F468‍\U0001F469‍\U0001F467‍\U0001F466",  # family emoji ZWJ sequence
     "\U0001F3F3️‍\U0001F308",      # rainbow flag
-    "​​​",                    # zero-width spaces
+    "\u200b\u200b\u200b",                    # zero-width spaces
     "﻿BOM",                             # byte-order mark
     "\U0001D573\U0001D58A\U0001D591\U0001D591\U0001D594",  # mathematical fraktur
     "\u0000nul",                             # NUL

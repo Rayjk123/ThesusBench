@@ -1,0 +1,5 @@
+--- a/app.py
++++ b/app.py
+@@ -1 +1 @@
+-body = data["body"]
++body = data["body"].strip()

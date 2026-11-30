@@ -18,8 +18,8 @@ from theseus.packloader.loader import (
     Stage,
     load_pack,
 )
-from theseus.packloader.openapi import slice_openapi, dangling_refs
-from theseus.packloader.retires import glob_match, compile_glob
+from theseus.packloader.openapi import dangling_refs, slice_openapi
+from theseus.packloader.retires import compile_glob, glob_match
 
 __all__ = [
     "Mutant",
@@ -27,9 +27,9 @@ __all__ = [
     "PackError",
     "Retires",
     "Stage",
-    "load_pack",
-    "slice_openapi",
+    "compile_glob",
     "dangling_refs",
     "glob_match",
-    "compile_glob",
+    "load_pack",
+    "slice_openapi",
 ]

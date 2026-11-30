@@ -75,8 +75,7 @@ def suite_from_path(path: Path) -> str | None:
 def test_name(item: Any) -> str:
     """Function name without ``test_``, plus ``[param-id]`` when parametrized."""
     base = getattr(item, "originalname", None) or item.name.split("[", 1)[0]
-    if base.startswith("test_"):
-        base = base[len("test_"):]
+    base = base.removeprefix("test_")
     callspec = getattr(item, "callspec", None)
     if callspec is not None:
         return f"{base}[{callspec.id}]"

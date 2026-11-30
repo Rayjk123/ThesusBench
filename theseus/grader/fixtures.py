@@ -1,18 +1,26 @@
-"""Fixture implementations (theseus/grader/interfaces.py). Registered by the plugin
-only when it is active, so they never shadow fixtures in ordinary test suites."""
+"""Fixture implementations (theseus/grader/interfaces.py). This module is registered
+as a plugin only when the grader plugin is active, so its fixtures never shadow
+fixtures in ordinary test suites."""
 from __future__ import annotations
 
 import re
 import secrets
 import time
 import warnings
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any
 
 import httpx
 import pytest
 
 from theseus.grader import endpoints as ep
-from theseus.grader.client import DEFAULT_TIMEOUT, ContractValidator, ValidatingClient, raw_client
+from theseus.grader._keys import STATE_KEY
+from theseus.grader.client import (
+    DEFAULT_TIMEOUT,
+    ContractValidator,
+    ValidatingClient,
+    raw_client,
+)
 from theseus.grader.envadapter import load_adapter
 from theseus.grader.ledger import FileLedger
 from theseus.grader.lib.payloads import Payloads
@@ -80,7 +88,7 @@ class AdapterDeployment:
             raise ValueError(f"unknown replica {replica!r}; stack has {self.replicas}")
 
 
-def eventually(fn: Callable[[], Any], within: float = 1.0, interval: float = 0.05) -> Any:
+def poll_until(fn: Callable[[], Any], within: float = 1.0, interval: float = 0.05) -> Any:
     deadline = time.monotonic() + within
     while True:
         try:
@@ -133,119 +141,131 @@ class DbReadonly:
 _NAME_SAFE = re.compile(r"[^A-Za-z0-9_-]+")
 
 
-class TheseusFixtures:
-    """Registered as a plugin object; ``state`` is the active TheseusState."""
+def _state(request) -> Any:
+    return request.config.stash[STATE_KEY]
 
-    def __init__(self, state: Any):
-        self.state = state
 
-    # -- session-scoped plumbing ---------------------------------------------
-    @pytest.fixture(scope="session")
-    def theseus_endpoints(self) -> dict[str, Any]:
-        try:
-            return ep.load_endpoints(self.state.endpoints_path)
-        except ep.EndpointsError as e:
-            pytest.fail(str(e), pytrace=False)
+# -- session-scoped plumbing ---------------------------------------------
 
-    @pytest.fixture(scope="session")
-    def theseus_validator(self) -> ContractValidator:
-        spec = self.state.openapi()
-        if spec is None:
-            pytest.fail("no OpenAPI for this run: pass --theseus-pack/--theseus-stage", pytrace=False)
-        return ContractValidator(spec)
+@pytest.fixture(scope="session")
+def theseus_endpoints(request) -> dict[str, Any]:
+    try:
+        return ep.load_endpoints(_state(request).endpoints_path)
+    except ep.EndpointsError as e:
+        pytest.fail(str(e), pytrace=False)
 
-    @pytest.fixture(scope="session")
-    def theseus_http(self):
-        c = httpx.Client(timeout=DEFAULT_TIMEOUT)
+
+@pytest.fixture(scope="session")
+def theseus_validator(request) -> ContractValidator:
+    spec = _state(request).openapi()
+    if spec is None:
+        pytest.fail("no OpenAPI for this run: pass --theseus-pack/--theseus-stage", pytrace=False)
+    return ContractValidator(spec)
+
+
+@pytest.fixture(scope="session")
+def theseus_http(request):
+    c = httpx.Client(timeout=DEFAULT_TIMEOUT)
+    yield c
+    c.close()
+
+
+# -- public fixtures -----------------------------------------------------
+
+@pytest.fixture
+def api(request, theseus_endpoints, theseus_validator, theseus_http) -> ValidatingClient:
+    return ValidatingClient(theseus_endpoints["lb"], theseus_validator, theseus_http)
+
+
+@pytest.fixture
+def raw_api(request, theseus_endpoints):
+    c = raw_client(theseus_endpoints["lb"])
+    yield c
+    c.close()
+
+
+@pytest.fixture
+def replica(request, theseus_endpoints, theseus_validator, theseus_http):
+    reps = theseus_endpoints["replicas"]
+
+    def get(name: str) -> ValidatingClient:
+        if name not in reps:
+            raise KeyError(f"unknown replica {name!r}; stack has {sorted(reps)}")
+        return ValidatingClient(reps[name], theseus_validator, theseus_http)
+
+    return get
+
+
+@pytest.fixture
+def clock(request, theseus_endpoints):
+    c = HttpClock(theseus_endpoints["clock_admin"])
+    orig_freeze, orig_advance = c.freeze, c.advance
+    serial = request.node.get_closest_marker("serial") is not None
+
+    def guard(fn):
+        def inner(*a, **kw):
+            if not serial:
+                warnings.warn(
+                    f"{request.node.nodeid}: changing the clock outside a @pytest.mark.serial test "
+                    "affects every test running in parallel",
+                    stacklevel=2,
+                )
+            return fn(*a, **kw)
+
+        return inner
+
+    c.freeze, c.advance = guard(orig_freeze), guard(orig_advance)
+    try:
         yield c
-        c.close()
-
-    # -- public fixtures -----------------------------------------------------
-    @pytest.fixture
-    def api(self, theseus_endpoints, theseus_validator, theseus_http) -> ValidatingClient:
-        return ValidatingClient(theseus_endpoints["lb"], theseus_validator, theseus_http)
-
-    @pytest.fixture
-    def raw_api(self, theseus_endpoints):
-        c = raw_client(theseus_endpoints["lb"])
-        yield c
-        c.close()
-
-    @pytest.fixture
-    def replica(self, theseus_endpoints, theseus_validator, theseus_http):
-        reps = theseus_endpoints["replicas"]
-
-        def get(name: str) -> ValidatingClient:
-            if name not in reps:
-                raise KeyError(f"unknown replica {name!r}; stack has {sorted(reps)}")
-            return ValidatingClient(reps[name], theseus_validator, theseus_http)
-
-        return get
-
-    @pytest.fixture
-    def clock(self, request, theseus_endpoints):
-        c = HttpClock(theseus_endpoints["clock_admin"])
-        orig_freeze, orig_advance = c.freeze, c.advance
-        serial = request.node.get_closest_marker("serial") is not None
-
-        def guard(fn):
-            def inner(*a, **kw):
-                if not serial:
-                    warnings.warn(
-                        f"{request.node.nodeid}: changing the clock outside a @pytest.mark.serial test "
-                        "affects every test running in parallel",
-                        stacklevel=2,
-                    )
-                return fn(*a, **kw)
-
-            return inner
-
-        c.freeze, c.advance = guard(orig_freeze), guard(orig_advance)
+    finally:
         try:
-            yield c
+            c.reset()
         finally:
-            try:
-                c.reset()
-            finally:
-                c.close()
+            c.close()
 
-    @pytest.fixture
-    def deployment(self, request, theseus_endpoints):
-        if request.node.get_closest_marker("serial") is None:
-            pytest.fail("tests using the deployment fixture must be marked @pytest.mark.serial", pytrace=False)
-        adapter = load_adapter(self.state.env_adapter)
-        d = AdapterDeployment(adapter, theseus_endpoints["stack"], sorted(theseus_endpoints["replicas"]))
-        yield d
 
-    @pytest.fixture
-    def eventually(self):
-        return eventually
+@pytest.fixture
+def deployment(request, theseus_endpoints):
+    if request.node.get_closest_marker("serial") is None:
+        pytest.fail("tests using the deployment fixture must be marked @pytest.mark.serial", pytrace=False)
+    adapter = load_adapter(_state(request).env_adapter)
+    d = AdapterDeployment(adapter, theseus_endpoints["stack"], sorted(theseus_endpoints["replicas"]))
+    yield d
 
-    @pytest.fixture
-    def ledger(self) -> FileLedger:
-        p = self.state.ledger_path()
-        if p is None:
-            pytest.fail("no ledger path: set THESEUS_LEDGER or THESEUS_ENDPOINTS", pytrace=False)
-        return FileLedger(p)
 
-    @pytest.fixture
-    def payloads(self) -> Payloads:
-        return Payloads()
+@pytest.fixture
+def eventually(request):
+    return poll_until
 
-    @pytest.fixture
-    def unique(self, request) -> Callable[..., str]:
-        info = self.state.info_for(request.node)
-        name = info.name if info else request.node.name
-        name = _NAME_SAFE.sub("_", name)[:40].strip("_") or "t"
 
-        def make(prefix: str = "") -> str:
-            parts = [name, _NAME_SAFE.sub("_", prefix) if prefix else "", secrets.token_hex(4)]
-            return "-".join(p for p in parts if p)
+@pytest.fixture
+def ledger(request) -> FileLedger:
+    p = _state(request).ledger_path()
+    if p is None:
+        pytest.fail("no ledger path: set THESEUS_LEDGER or THESEUS_ENDPOINTS", pytrace=False)
+    return FileLedger(p)
 
-        return make
 
-    @pytest.fixture
-    def db_readonly(self, theseus_endpoints):
-        d = DbReadonly(theseus_endpoints)
-        yield d
-        d.close()
+@pytest.fixture
+def payloads(request) -> Payloads:
+    return Payloads()
+
+
+@pytest.fixture
+def unique(request) -> Callable[..., str]:
+    info = _state(request).info_for(request.node)
+    name = info.name if info else request.node.name
+    name = _NAME_SAFE.sub("_", name)[:40].strip("_") or "t"
+
+    def make(prefix: str = "") -> str:
+        parts = [name, _NAME_SAFE.sub("_", prefix) if prefix else "", secrets.token_hex(4)]
+        return "-".join(p for p in parts if p)
+
+    return make
+
+
+@pytest.fixture
+def db_readonly(request, theseus_endpoints):
+    d = DbReadonly(theseus_endpoints)
+    yield d
+    d.close()

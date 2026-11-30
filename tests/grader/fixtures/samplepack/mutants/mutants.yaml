@@ -1,0 +1,3 @@
+- name: trims_body
+  base: "01"
+  expect_failing: [01.feature.whitespace_preserved]

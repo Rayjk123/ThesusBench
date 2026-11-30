@@ -14,7 +14,8 @@ from __future__ import annotations
 
 import json
 import re
-from typing import Any, Iterable
+from collections.abc import Iterable
+from typing import Any
 from urllib.parse import unquote_plus
 
 import httpx
@@ -57,7 +58,7 @@ _BODY_BANNERS = [
 
 # SQL keyword patterns are case-sensitive on purpose: ORMs and drivers print
 # upper-case SQL, while user text such as "select a photo from your album" is not.
-_COMPILED = [(re.compile(p, re.M), what) for p, what in _STACK + _SQL + _PATHS + _BODY_BANNERS]
+_COMPILED = [(re.compile(p, re.MULTILINE), what) for p, what in _STACK + _SQL + _PATHS + _BODY_BANNERS]
 
 
 def _strings(obj: Any) -> Iterable[str]:

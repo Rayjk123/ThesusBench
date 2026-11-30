@@ -1,0 +1,4 @@
+# Stage {{ stage.number }}: {{ stage.title }}
+
+`GET /messages?limit=N` lists messages newest first. `limit` is 1 to 100 (default 20).
+{% if max_body > 200 %}Bodies are still up to {{ max_body }} characters.{% endif %}

@@ -44,20 +44,18 @@ class _Resp:
 
 
 def _detail(e: Exception) -> str:
-    parts = [f"{type(e).__name__}: {e}"]
-    seen = {str(e)}
-    cause = e.__cause__ or e.__context__
-    while cause is not None:
-        errs = getattr(cause, "schema_errors", None)
-        if errs:
-            for se in errs:
-                path = "/".join(str(p) for p in getattr(se, "absolute_path", []))
-                parts.append(f"{path or '<body>'}: {getattr(se, 'message', se)}")
-        elif str(cause) not in seen:
-            parts.append(str(cause))
-            seen.add(str(cause))
-        cause = cause.__cause__
-    return "; ".join(parts)[:2000]
+    """Readable explanation of an openapi-core error: schema errors first."""
+    schema_msgs: list[str] = []
+    chain: list[str] = []
+    cur: BaseException | None = e
+    while cur is not None:
+        for se in getattr(cur, "schema_errors", None) or ():
+            path = "/".join(str(p) for p in getattr(se, "absolute_path", []))
+            schema_msgs.append(f"{path or '<body>'}: {getattr(se, 'message', se)}")
+        chain.append(f"{type(cur).__name__}: {cur}")
+        cur = cur.__cause__
+    head = "; ".join(dict.fromkeys(schema_msgs)) if schema_msgs else chain[0]
+    return head[:2000]
 
 
 class ContractValidator:

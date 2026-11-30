@@ -1,7 +1,7 @@
 """Shared helpers pack tests may import (see theseus/grader/interfaces.py)."""
 from __future__ import annotations
 
-from theseus.grader.lib import iso, leaks, payloads  # noqa: F401
+from theseus.grader.lib import iso, leaks, payloads
 
 
 def codepoints(s: str) -> int:

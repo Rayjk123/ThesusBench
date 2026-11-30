@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 _RE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})\.(\d{3})Z$")
 
@@ -16,11 +16,11 @@ def parse(s: str) -> datetime:
         raise AssertionError(f"not a strict RFC 3339 UTC timestamp with ms and Z: {s!r}")
     y, mo, d, h, mi, sec, ms = (int(g) for g in m.groups())
     try:
-        return datetime(y, mo, d, h, mi, sec, ms * 1000, tzinfo=timezone.utc)
+        return datetime(y, mo, d, h, mi, sec, ms * 1000, tzinfo=UTC)
     except ValueError as e:
         raise AssertionError(f"invalid timestamp {s!r}: {e}") from None
 
 
-def format(dt: datetime) -> str:  # noqa: A001 - mirrors parse
-    dt = dt.astimezone(timezone.utc)
+def format(dt: datetime) -> str:
+    dt = dt.astimezone(UTC)
     return dt.strftime("%Y-%m-%dT%H:%M:%S.") + f"{dt.microsecond // 1000:03d}Z"

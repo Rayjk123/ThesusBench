@@ -5,7 +5,6 @@ Exit code: 0 verdict pass, 1 fail, 2 error (harness or collection problem).
 from __future__ import annotations
 
 from pathlib import Path
-from typing import List, Optional
 
 import typer
 
@@ -15,7 +14,7 @@ def command(
     stage: int = typer.Option(..., "--stage", min=1, help="stage to grade"),
     endpoints: Path = typer.Option(..., "--endpoints", help="the stack's endpoints.json"),
     out: Path = typer.Option(Path("results"), "--out", help="directory for NN.json"),
-    suite: Optional[List[str]] = typer.Option(
+    suite: list[str] | None = typer.Option(
         None, "--suite",
         help="suite(s) to run, repeatable: feature regression retirement persistence security. "
              "Default: the clean-stack suites (all but persistence).",
@@ -23,12 +22,12 @@ def command(
     workers: int = typer.Option(4, "--workers", min=1, help="pytest-xdist workers for the parallel batch"),
     commit: str = typer.Option("unknown", "--commit"),
     deploy_clean: str = typer.Option("healthy", "--deploy-clean"),
-    env_adapter: Optional[str] = typer.Option(None, "--env-adapter", help="module:attr (default theseus.env.api)"),
+    env_adapter: str | None = typer.Option(None, "--env-adapter", help="module:attr (default theseus.env.api)"),
     timeout: float = typer.Option(60, "--timeout", help="per-test timeout in seconds (0 = none)"),
-    ledger: Optional[Path] = typer.Option(None, "--ledger"),
+    ledger: Path | None = typer.Option(None, "--ledger"),
     take_empty_snapshot: bool = typer.Option(False, "--take-empty-snapshot",
                                              help="snapshot 'empty' first (normally the orchestrator does)"),
-    work_dir: Optional[Path] = typer.Option(None, "--work-dir", help="keep pytest logs and batch records here"),
+    work_dir: Path | None = typer.Option(None, "--work-dir", help="keep pytest logs and batch records here"),
 ) -> None:
     """Grade one stage of a pack against a running stack."""
     from theseus.grader.runner import grade
