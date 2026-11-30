@@ -104,13 +104,10 @@ class TheseusState:
         self.suites: tuple[str, ...] = tuple(config.getoption("theseus_suite") or RESULT_SUITES)
         self.batch: str = config.getoption("theseus_batch")
         self.only: set[str] = set(config.getoption("theseus_only") or [])
+        # Never write to os.environ here: pytester runs sessions in-process.
         ep_opt = config.getoption("theseus_endpoints")
-        if ep_opt:
-            os.environ[ENDPOINTS_ENV] = str(Path(ep_opt).resolve())
-        self.endpoints_path = endpoints_path(ep_opt)
+        self.endpoints_path = endpoints_path(Path(ep_opt).resolve() if ep_opt else None)
         self.env_adapter = config.getoption("theseus_env_adapter")
-        if self.env_adapter:
-            os.environ["THESEUS_ENV_ADAPTER"] = self.env_adapter
         self.restore = bool(config.getoption("theseus_restore"))
         self.is_worker = hasattr(config, "workerinput")
         self.records: list[dict[str, Any]] = []
