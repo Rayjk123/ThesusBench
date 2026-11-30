@@ -88,7 +88,10 @@ def grade(
     work = Path(work_dir) if work_dir else Path(tempfile.mkdtemp(prefix=f"theseus-grade-{stage:02d}-"))
     work.mkdir(parents=True, exist_ok=True)
     ini = work / "pytest.ini"
-    ini.write_text("[pytest]\n")
+    # timeout_func_only: the per-test timer covers the test function only. Otherwise a
+    # SIGALRM can land while pytest formats a slow failure report, which kills the xdist
+    # worker and loses every test still queued on it.
+    ini.write_text("[pytest]\ntimeout_func_only = true\n")
     log = work / "pytest.log"
 
     env = dict(os.environ)
@@ -150,10 +153,14 @@ def grade(
                 errors.append(e)
         got = {t["id"] for t in d["tests"]}
         records.extend(d["tests"])
-        for t in batches[batch]:
-            if t["id"] not in got:
-                records.append({**_stub(t), "outcome": "failed", "kind": "error",
-                                "message": f"selected but never reported in the {batch} batch"})
+        lost = [t for t in batches[batch] if t["id"] not in got]
+        for t in lost:
+            records.append({**_stub(t), "outcome": "failed", "kind": "error",
+                            "message": f"selected but never reported in the {batch} batch"})
+        if lost:
+            # A harness problem (e.g. a crashed xdist worker), not the app's: verdict `error`.
+            errors.append(f"{batch} batch: {len(lost)} selected test(s) never reported "
+                          f"(pytest exit {rc}); see {log}")
 
     run("needs_empty", ["--theseus-restore", "-p", "no:xdist"])
     par = ["-n", str(workers)] if workers > 1 and len(batches["parallel"]) > 1 else ["-p", "no:xdist"]

@@ -104,6 +104,8 @@ class Payloads(Protocol):
     xss: list[str]
     path_injection: list[str]                      # for path segments, e.g. "1' OR '1'='1"
     odd_unicode: list[str]                         # RTL marks, combining chars, emoji ZWJ...
+    # Every odd_unicode entry is valid text an app must store and return unchanged:
+    # no U+0000, no lone surrogates. Inputs an app must reject belong in tests, not here.
 
     def oversized(self, n_bytes: int) -> str: ...
 

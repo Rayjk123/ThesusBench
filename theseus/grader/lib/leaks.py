@@ -62,16 +62,20 @@ _COMPILED = [(re.compile(p, re.MULTILINE), what) for p, what in _STACK + _SQL + 
 
 
 def _strings(obj: Any, keys: bool = True) -> Iterable[str]:
-    if isinstance(obj, str):
-        yield obj
-    elif isinstance(obj, dict):
-        for k, v in obj.items():
-            if keys:
-                yield str(k)
-            yield from _strings(v, keys)
-    elif isinstance(obj, list):
-        for v in obj:
-            yield from _strings(v, keys)
+    """Every string in a parsed JSON value, depth-first. Iterative: tests send deeply
+    nested bodies on purpose, and a recursive walk would overflow the stack."""
+    stack = [obj]
+    while stack:
+        o = stack.pop()
+        if isinstance(o, str):
+            yield o
+        elif isinstance(o, dict):
+            for k, v in reversed(list(o.items())):
+                stack.append(v)
+                if keys:
+                    stack.append(str(k))
+        elif isinstance(o, list):
+            stack.extend(reversed(o))
 
 
 def _echoed(resp: httpx.Response) -> list[str]:
@@ -86,7 +90,7 @@ def _echoed(resp: httpx.Response) -> list[str]:
         text = content.decode("utf-8", "replace")
         try:
             out.extend(_strings(json.loads(text), keys=False))
-        except ValueError:
+        except (ValueError, RecursionError):  # too deep to parse: treat as text
             out.append(text)
     q = req.url.query.decode() if isinstance(req.url.query, bytes) else str(req.url.query)
     if q:
@@ -102,7 +106,7 @@ def _body_variants(text: str) -> list[str]:
     variants = [text]
     try:
         parsed = json.loads(text)
-    except ValueError:
+    except (ValueError, RecursionError):
         return variants
     variants.append("\n".join(_strings(parsed)))
     return variants

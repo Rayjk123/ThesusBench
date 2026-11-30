@@ -91,7 +91,24 @@ def test_payloads():
     assert any(isinstance(x, dict) for x in p.nosql_injection)
     assert all(isinstance(s, str) for s in p.odd_unicode)
     for s in p.odd_unicode:
+        assert "\x00" not in s, "odd_unicode must round-trip: no NUL"
         s.encode("utf-8")  # no lone surrogates
     assert len(p.oversized(1_000_000).encode()) == 1_000_000
     with pytest.raises(ValueError):
         p.oversized(-1)
+
+
+def test_no_leak_on_deeply_nested_request():
+    import json
+
+    import httpx
+
+    from theseus.grader.lib import leaks
+    for depth in (500, 20_000):  # parsable by json.loads, and too deep for it
+        raw = b'{"body": ' + b"[" * depth + b"]" * depth + b"}"
+        req = httpx.Request("POST", "http://app/messages", content=raw)
+        resp = httpx.Response(400, json={"error": {"code": "invalid_json", "message": "bad"}}, request=req)
+        assert leaks.find_leaks(resp) == []
+    deep = '{"a": ' + "[" * 900 + '"x"' + "]" * 900 + "}"
+    assert list(leaks._strings(json.loads(deep), keys=False)) == ["x"]
+    assert list(leaks._strings({"k": ["a", {"b": "c"}]})) == ["k", "a", "b", "c"]

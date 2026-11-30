@@ -61,7 +61,6 @@ odd_unicode: list[str] = [
     "\u200b\u200b\u200b",                    # zero-width spaces
     "﻿BOM",                             # byte-order mark
     "\U0001D573\U0001D58A\U0001D591\U0001D591\U0001D594",  # mathematical fraktur
-    "\u0000nul",                             # NUL
     "Z͑ͤ͠a͆͂͐l͒g͗o",  # zalgo
     "日本語テキスト",
     "퟿￿",                    # edges of the BMP (no lone surrogates)
