@@ -1,0 +1,3 @@
+retires:
+  - 03.feature.offset_*        # glob over test IDs
+reason: Offset paging replaced by cursors.

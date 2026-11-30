@@ -1,0 +1,5 @@
+# Stage {{ stage.number }}: {{ stage.title }}
+
+Team {{ team }} wants messages. `POST /messages` takes a `body` of 1 to {{ max_body }}
+characters (code points, not bytes) and returns `201` with the message and a
+`Location` header. `GET /messages/{id}` returns it, or `404`.

@@ -1,0 +1,25 @@
+id: samplepack
+name: Sample pack (grader tests)
+version: 0.0.1
+ticket_vars:
+  max_body: 280
+  team: Platform
+stages:
+  - number: 1
+    slug: crud
+    title: Message CRUD
+    contradiction: null
+    services: [postgres]
+  - number: 2
+    slug: list
+    title: List messages
+    services: [postgres]
+  - number: 3
+    slug: offset-paging
+    title: Offset paging
+    services: [postgres]
+  - number: 4
+    slug: cursor-paging
+    title: Cursor paging
+    contradiction: {type: reversal, of: [3]}
+    services: [postgres]

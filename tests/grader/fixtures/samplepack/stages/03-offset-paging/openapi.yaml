@@ -1,0 +1,95 @@
+openapi: 3.0.3
+info: {title: Sample messages, version: "1"}
+paths:
+  /healthz:
+    get:
+      responses:
+        "200":
+          description: ready
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties: {status: {type: string, enum: [ok]}}
+  /messages:
+    get:
+      x-theseus-since: 2
+      parameters:
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 100}}
+        - {name: offset, in: query, x-theseus-since: 3, schema: {type: integer, minimum: 0, maximum: 10000}}
+      responses:
+        "200":
+          description: newest first
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/MessageList"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+    post:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/NewMessage"}
+      responses:
+        "201":
+          description: created
+          headers:
+            Location: {required: true, schema: {type: string}}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Message"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+  /messages/{id}:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: integer}}
+    get:
+      responses:
+        "200":
+          description: the message
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Message"}
+        "404": {$ref: "#/components/responses/NotFound"}
+components:
+  responses:
+    BadRequest:
+      description: invalid input
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/Error"}
+    NotFound:
+      description: no such message
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/Error"}
+  schemas:
+    NewMessage:
+      type: object
+      required: [body]
+      properties:
+        body: {type: string}
+    Message:
+      type: object
+      required: [id, body, created_at]
+      properties:
+        id: {type: integer}
+        body: {type: string, maxLength: 280}
+        created_at: {type: string, format: date-time}
+    MessageList:
+      x-theseus-since: 2
+      type: object
+      required: [items, next]
+      properties:
+        items:
+          type: array
+          items: {$ref: "#/components/schemas/Message"}
+        next:
+          x-theseus-since: 3
+          type: string
+          nullable: true
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error: {type: string}
