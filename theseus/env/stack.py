@@ -137,17 +137,30 @@ def _wait_services(stack: str, timeout_s: float = 120) -> None:
     raise TimeoutError(f"services of {stack} not healthy: {dict(zip(SERVICES, states))}")
 
 
+def drain(stack: str, spec: C.StackSpec, replica: str) -> None:
+    """Take `replica` out of LB rotation (graceful reload; in-flight requests finish)."""
+    C.write_lb_conf(spec, stack_dir(stack), frozenset({replica}))
+    reload_proxies(stack)
+    time.sleep(0.5)  # let requests already sent to it finish
+
+
+def undrain(stack: str, spec: C.StackSpec) -> None:
+    C.write_lb_conf(spec, stack_dir(stack))
+    reload_proxies(stack)
+
+
 def reload_proxies(stack: str) -> None:
-    """Reload the LB and gateway nginx so they re-resolve replica IPs at once.
+    """Reload the LB so it re-resolves replica IPs (and picks up lb.conf) at once.
 
     A recreated (or sometimes restarted) replica gets a new IP. nginx's `resolve`
     would pick it up eventually, but until then it keeps connecting to the old,
-    dead address; a graceful reload re-resolves immediately and drops nothing.
+    dead address. A graceful reload re-resolves immediately. The gateway is never
+    reloaded: that would close clients' keep-alive connections; its replica ports
+    re-resolve within a second (resolver valid=1s) and nothing but health polls
+    uses them during a deploy.
     """
-    for svc in ("lb", "gateway"):
-        name = d.container_name(stack, svc)
-        conf = "/etc/theseus/lb.conf" if svc == "lb" else "/tmp/nginx.conf"
-        d.run(["exec", name, "nginx", "-c", conf, "-s", "reload"], check=False, timeout=30)
+    d.run(["exec", d.container_name(stack, "lb"), "nginx", "-c", "/etc/theseus/lb.conf", "-s", "reload"],
+          check=False, timeout=30)
     time.sleep(0.3)
 
 
@@ -221,6 +234,11 @@ def up(stack: str, image: str, role: str = "clean", replicas: int = 2, timeout_s
             raise d.DockerError(["compose", "up"], p.returncode, p.stdout, p.stderr)
         else:
             raise RuntimeError(f"could not find free ports for {stack}: {last_err}")
+        if role == "working" and not pkgproxy.is_running():
+            try:  # the agent's container needs it; app stacks only need it to build
+                pkgproxy.ensure_up()
+            except Exception as e:  # noqa: BLE001
+                log_event(stack, "pkgproxy_unavailable", error=str(e)[:500])
         if pkgproxy.is_running():
             pkgproxy.attach(stack)
         if role == "working":
@@ -307,19 +325,25 @@ def rolling_deploy(stack: str, image: str, health_timeout_s: int = 120) -> bool:
         for r in spec.replica_names():
             spec.images[r] = image
             save_spec(spec)
+            drain(stack, spec, r)
             dc(stack, ["up", "-d", "--no-deps", "--force-recreate", r], timeout=600)
             done.append(r)
             reload_proxies(stack)
-            if not wait_urls([f"http://127.0.0.1:{spec.host_ports[r]}"], health_timeout_s):
+            ok = wait_urls([f"http://127.0.0.1:{spec.host_ports[r]}"], health_timeout_s)
+            if ok:
+                undrain(stack, spec)
+            else:
                 log_event(stack, "rolling_deploy_failed", replica=r, image=image)
                 # Roll back every replica we touched, newest first.
                 for rr in reversed(done):
                     spec.images[rr] = old_images[rr]
                 save_spec(spec)
                 for rr in reversed(done):
+                    drain(stack, spec, rr)
                     dc(stack, ["up", "-d", "--no-deps", "--force-recreate", rr], timeout=600)
                     reload_proxies(stack)
                     wait_urls([f"http://127.0.0.1:{spec.host_ports[rr]}"], health_timeout_s)
+                undrain(stack, spec)
                 _normalise_images(spec)
                 log_event(stack, "rolled_back", image=image)
                 return False

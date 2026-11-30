@@ -16,7 +16,7 @@ import hmac
 import os
 import threading
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from starlette.applications import Starlette
 from starlette.requests import Request
@@ -25,7 +25,7 @@ from starlette.routing import Route
 
 
 def format_ms(ms: int) -> str:
-    dt = datetime.fromtimestamp(ms / 1000, tz=timezone.utc)
+    dt = datetime.fromtimestamp(ms / 1000, tz=UTC)
     return dt.strftime("%Y-%m-%dT%H:%M:%S.") + f"{ms % 1000:03d}Z"
 
 
@@ -38,7 +38,7 @@ def parse_iso(s: str) -> int:
         t = t[:-1] + "+00:00"
     dt = datetime.fromisoformat(t)
     if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=timezone.utc)
+        dt = dt.replace(tzinfo=UTC)
     return round(dt.timestamp() * 1000)
 
 
@@ -70,8 +70,7 @@ class Clock:
 
     def _now_locked(self) -> int:
         v = self._frozen_at if self._frozen_at is not None else self._real() + self._offset
-        if v < self._last:
-            v = self._last
+        v = max(v, self._last)
         self._last = v
         return v
 

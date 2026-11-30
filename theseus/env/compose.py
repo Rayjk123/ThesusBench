@@ -80,7 +80,7 @@ class StackSpec:
         }
 
     @classmethod
-    def from_json(cls, d: dict) -> "StackSpec":
+    def from_json(cls, d: dict) -> StackSpec:
         return cls(**d)
 
     def allocate_ports(self) -> None:
@@ -101,7 +101,7 @@ def _gw_port(name: str) -> int:
 def gateway_conf(spec: StackSpec) -> str:
     """nginx.conf template for the gateway; __PUB_IP__/__INT_IP__ are filled at start."""
     ups, servers = [], []
-    targets = {"lb": f"{E.LB_HOST}:{E.LB_PORT}", "postgres": f"{E.POSTGRES_HOST}:{E.POSTGRES_PORT}",
+    targets = {"postgres": f"{E.POSTGRES_HOST}:{E.POSTGRES_PORT}",
                "mongo": f"{E.MONGO_HOST}:{E.MONGO_PORT}"}
     for r in spec.replica_names():
         targets[r] = f"{r}:{E.APP_PORT}"
@@ -128,7 +128,7 @@ error_log /dev/stderr warn;
 pid /tmp/nginx.pid;
 events {{ worker_connections 1024; }}
 stream {{
-    resolver 127.0.0.11 valid=2s ipv6=off;
+    resolver 127.0.0.11 valid=1s ipv6=off;
 {chr(10).join(ups)}
 {chr(10).join(servers)}
 }}
@@ -136,6 +136,24 @@ http {{
     access_log off;
     resolver 127.0.0.11 valid=2s ipv6=off;
     upstream u_clock_admin {{ zone u_clock_admin 64k; server {E.CLOCK_HOST}:{E.CLOCK_ADMIN_PORT} resolve; }}
+    # The LB port is an HTTP proxy, not a stream: when the LB reloads (drain during a
+    # rolling deploy) it closes idle keep-alive connections, and this hop retries on a
+    # fresh connection instead of passing the close on to the client.
+    upstream u_lb {{ zone u_lb 64k; server {E.LB_HOST}:{E.LB_PORT} resolve; keepalive 64; }}
+    server {{
+        listen __PUB_IP__:{GW_PORTS['lb']};
+        client_max_body_size 0;
+        location / {{
+            proxy_pass http://u_lb;
+            proxy_http_version 1.1;
+            proxy_set_header Connection "";
+            proxy_set_header Host $http_host;
+            proxy_buffering off;
+            proxy_request_buffering off;
+            proxy_read_timeout 300s;
+            proxy_next_upstream error timeout;
+        }}
+    }}
     server {{
         listen __PUB_IP__:{GW_PORTS['clock_admin']};
         location / {{
@@ -164,9 +182,11 @@ exec nginx -c /tmp/nginx.conf -g 'daemon off;'
 """
 
 
-def lb_conf(spec: StackSpec) -> str:
+def lb_conf(spec: StackSpec, drained: frozenset[str] = frozenset()) -> str:
+    """`drained` replicas are marked `down`: the LB sends them nothing new."""
     servers = "\n".join(
-        f"        server {r}:{E.APP_PORT} resolve max_fails=1 fail_timeout=3s;" for r in spec.replica_names()
+        f"        server {r}:{E.APP_PORT} resolve max_fails=1 fail_timeout=3s{' down' if r in drained else ''};"
+        for r in spec.replica_names()
     )
     return f"""worker_processes 1;
 error_log /dev/stderr warn;
@@ -274,6 +294,16 @@ def compose_dict(spec: StackSpec, conf_dir: Path) -> dict:
         "networks": {"default": {"internal": True}, "pub": {}},
         "volumes": {"pgdata": {}, "mongodata": {}},
     }
+
+
+def write_lb_conf(spec: StackSpec, stack_dir: Path, drained: frozenset[str] = frozenset()) -> None:
+    p = stack_dir / "conf" / "lb.conf"
+    tmp = p.with_suffix(".tmp")
+    tmp.write_text(lb_conf(spec, drained))
+    # Overwrite in place (not rename): the file is bind-mounted, and a rename would
+    # leave the container looking at the old inode.
+    p.write_text(tmp.read_text())
+    tmp.unlink()
 
 
 def write(spec: StackSpec, stack_dir: Path) -> Path:

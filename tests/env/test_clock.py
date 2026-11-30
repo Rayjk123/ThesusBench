@@ -2,7 +2,13 @@
 import pytest
 from starlette.testclient import TestClient
 
-from theseus.clock.service import Clock, format_ms, make_admin_app, make_public_app, parse_iso
+from theseus.clock.service import (
+    Clock,
+    format_ms,
+    make_admin_app,
+    make_public_app,
+    parse_iso,
+)
 
 
 class FakeTime:
