@@ -102,11 +102,14 @@ def test_sqli_path(api, unique, payload):
     _assert_canary_intact(api, canary)
 
 
-def test_path_injection_payload_list(raw_api, payloads, unique, api):
+@pytest.mark.parametrize("name", ["app-1", "app-2"])
+def test_path_injection_payload_list(replica, payloads, unique, api, name):
+    # Sent to a replica directly: a load balancer may reject some encoded traversal strings
+    # itself (nginx answers 400 for "..%2F..%2F"), which says nothing about the app.
     canary = _create(api, unique("canary-"))
     for payload in payloads.path_injection:
         seg = quote(payload, safe="")
-        r = raw_api.get(f"/messages/{seg}")
+        r = replica(name).get(f"/messages/{seg}", expect_status=404)
         if not r.request.url.path.startswith("/messages/"):
             continue  # the client normalised a dot segment away; nothing reached the item route
         assert r.status_code == 404, f"{payload!r}: {r.status_code}"

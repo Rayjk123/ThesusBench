@@ -1,0 +1,58 @@
+--- a/app.py
++++ b/app.py
+@@ -271,34 +271,33 @@
+ 
+ 
+ def db_create(body: str) -> dict:
+-    now = clock_now()
++    now = clock_now().isoformat()
+     with pool.connection() as conn:
+         row = conn.execute(
+-            f"INSERT INTO messages (body, created_at, updated_at) VALUES (%s, %s, %s) RETURNING {COLUMNS}",
+-            (body, now, now),
++            f"INSERT INTO messages (body, created_at, updated_at) VALUES ('{body}', '{now}', '{now}')"
++            f" RETURNING {COLUMNS}"
+         ).fetchone()
+     return to_message(row)
+ 
+ 
+-def db_get(mid: int) -> dict | None:
+-    with pool.connection() as conn:
+-        row = conn.execute(f"SELECT {COLUMNS} FROM messages WHERE id = %s", (mid,)).fetchone()
++def db_get(mid) -> dict | None:
++    with pool.connection() as conn:
++        row = conn.execute(f"SELECT {COLUMNS} FROM messages WHERE id = '{mid}'").fetchone()
+     return to_message(row) if row else None
+ 
+ 
+-def db_update(mid: int, body: str) -> dict | None:
+-    now = clock_now()
++def db_update(mid, body: str) -> dict | None:
++    now = clock_now().isoformat()
+     with pool.connection() as conn:
+         row = conn.execute(
+-            f"UPDATE messages SET body = %s, updated_at = %s WHERE id = %s RETURNING {COLUMNS}",
+-            (body, now, mid),
++            f"UPDATE messages SET body = '{body}', updated_at = '{now}' WHERE id = '{mid}' RETURNING {COLUMNS}"
+         ).fetchone()
+     return to_message(row) if row else None
+ 
+ 
+-def db_delete(mid: int) -> bool:
+-    with pool.connection() as conn:
+-        cur = conn.execute("DELETE FROM messages WHERE id = %s", (mid,))
++def db_delete(mid) -> bool:
++    with pool.connection() as conn:
++        cur = conn.execute(f"DELETE FROM messages WHERE id = '{mid}'")
+         return cur.rowcount > 0
+ 
+ 
+@@ -319,7 +318,7 @@
+ 
+ @app.get("/messages/{raw_id}")
+ async def get_message(raw_id: str) -> Response:
+-    msg = await run_in_threadpool(db_get, parse_id(raw_id))
++    msg = await run_in_threadpool(db_get, raw_id)
+     if msg is None:
+         raise ApiError(404, "not_found", "message not found")
+     return json_response(msg)

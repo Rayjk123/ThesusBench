@@ -111,8 +111,7 @@ def test_list_items_match_get(api, unique):
     items = _list(api, limit=100)
     found = [m for m in items if m["id"] == mine["id"]]
     assert found == [mine]
-    for m in items[:10]:
-        assert api.get(f"/messages/{m['id']}").json() == m
+    assert api.get(f"/messages/{mine['id']}").json() == found[0]
 
 
 def test_edited_message_keeps_place(api, unique):

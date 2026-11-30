@@ -1,0 +1,19 @@
+--- a/app.py
++++ b/app.py
+@@ -11,6 +11,7 @@
+ import os
+ import re
+ import time
++import traceback
+ from contextlib import asynccontextmanager
+ from datetime import datetime, timedelta, timezone
+ 
+@@ -182,7 +183,7 @@
+     try:
+         data = json.loads(raw.decode("utf-8"), parse_constant=_reject_constant)
+     except (UnicodeDecodeError, ValueError, RecursionError):
+-        raise ApiError(400, "invalid_json", "request body is not valid JSON") from None
++        raise ApiError(500, "internal", traceback.format_exc()) from None
+     if not isinstance(data, dict):
+         raise ApiError(400, "invalid_json", "request body must be a JSON object")
+     return data

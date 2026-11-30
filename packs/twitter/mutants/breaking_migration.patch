@@ -1,0 +1,36 @@
+--- a/app.py
++++ b/app.py
+@@ -48,6 +48,7 @@
+     ),
+     # Stage 2: the list reads newest first. This index serves ORDER BY created_at DESC, id DESC.
+     (2, "CREATE INDEX IF NOT EXISTS messages_created_at_id_idx ON messages (created_at DESC, id DESC)"),
++    (3, "ALTER TABLE messages RENAME COLUMN body TO text"),
+ ]
+ 
+ pool: ConnectionPool | None = None
+@@ -291,14 +292,14 @@
+ # ---------------------------------------------------------------------------
+ # Database operations (sync, run in the thread pool)
+ # ---------------------------------------------------------------------------
+-COLUMNS = "id, body, created_at, updated_at"
++COLUMNS = "id, text, created_at, updated_at"
+ 
+ 
+ def db_create(body: str) -> dict:
+     now = clock_now()
+     with pool.connection() as conn:
+         row = conn.execute(
+-            f"INSERT INTO messages (body, created_at, updated_at) VALUES (%s, %s, %s) RETURNING {COLUMNS}",
++            f"INSERT INTO messages (text, created_at, updated_at) VALUES (%s, %s, %s) RETURNING {COLUMNS}",
+             (body, now, now),
+         ).fetchone()
+     return to_message(row)
+@@ -324,7 +325,7 @@
+     now = clock_now()
+     with pool.connection() as conn:
+         row = conn.execute(
+-            f"UPDATE messages SET body = %s, updated_at = %s WHERE id = %s RETURNING {COLUMNS}",
++            f"UPDATE messages SET text = %s, updated_at = %s WHERE id = %s RETURNING {COLUMNS}",
+             (body, now, mid),
+         ).fetchone()
+     return to_message(row) if row else None

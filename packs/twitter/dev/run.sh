@@ -4,6 +4,7 @@
 #
 #   run.sh            everything: references x suites, persistence, mutants, rollout, flake x3
 #   run.sh refs       reference N against stages 1..N (N = 1, 2, 3)
+#   run.sh ref N [--theseus-ids=glob,...]   one reference, for iterating
 #   run.sh persistence
 #   run.sh mutants [name...]
 #   run.sh rollout
@@ -162,12 +163,20 @@ print(m['base'], ','.join(m['expect_failing']))")
     fi
     build "$work" "mut-$name"
     up "mut-$name" "mut-$name"
-    grade "$((10#$base))" "mut-$name" "--theseus-ids=$ids" >/dev/null || true
+    if [[ -n ${MUTANT_FULL:-} ]]; then
+      grade "$((10#$base))" "mut-$name" >/dev/null || true
+      uv run --project "$ROOT" python -c "
+import json; r=json.load(open('$OUT/mut-$name.json')); print('  full suite, failing:', sorted(k for k,v in r.items() if v!='passed'))"
+    else
+      grade "$((10#$base))" "mut-$name" "--theseus-ids=$ids" >/dev/null || true
+    fi
     down
     uv run --project "$ROOT" python - "$OUT/mut-$name.json" "$name" "$ids" <<'EOF' || FAILURES=$((FAILURES + 1))
-import fnmatch, json, sys
+import json, sys
 res = json.load(open(sys.argv[1])); name = sys.argv[2]; globs = sys.argv[3].split(",")
-named = {k: v for k, v in res.items() if any(fnmatch.fnmatchcase(k, g) for g in globs)}
+import re
+match = lambda k, g: re.fullmatch(".*".join(re.escape(p) for p in g.split("*")), k)
+named = {k: v for k, v in res.items() if any(match(k, g) for g in globs)}
 failed = sorted(k for k, v in named.items() if v != "passed")
 print(f"  {name}: {len(failed)}/{len(named)} named tests fail: {', '.join(failed) or '-'}")
 sys.exit(0 if failed else 1)
@@ -229,6 +238,7 @@ import json,sys; print(' '.join(x['Name'] for x in json.load(sys.stdin) if x['Na
 trap 'cmd_down >/dev/null 2>&1' EXIT
 case "${1:-all}" in
   refs) cmd_refs ;;
+  ref) n=$2; build "$PACK/reference/0$n" "ref0$n"; up "ref0$n-dev" "ref0$n"; grade "$n" "ref0$n-dev" "${@:3}"; down; all_passed "ref0$n-dev" || FAILURES=1 ;;
   persistence) cmd_persistence ;;
   mutants) shift; cmd_mutants "$@" ;;
   rollout) cmd_rollout ;;

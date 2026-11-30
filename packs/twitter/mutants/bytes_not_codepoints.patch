@@ -1,0 +1,11 @@
+--- a/app.py
++++ b/app.py
+@@ -200,7 +200,7 @@
+         raise ApiError(400, "validation_failed", "body must be a string", [{"field": "body", "issue": "type"}])
+     if body.strip() == "":
+         raise ApiError(400, "validation_failed", "body must not be blank", [{"field": "body", "issue": "blank"}])
+-    if len(body) > MAX_BODY_CODEPOINTS:
++    if len(body.encode("utf-8")) > MAX_BODY_CODEPOINTS:
+         raise ApiError(400, "validation_failed", "body must be at most 280 characters",
+                        [{"field": "body", "issue": "too_long"}])
+     if "\x00" in body:

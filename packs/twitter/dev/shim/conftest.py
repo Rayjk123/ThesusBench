@@ -23,7 +23,6 @@ Differences from the real plugin, on purpose:
 from __future__ import annotations
 
 import copy
-import fnmatch
 import json
 import os
 import re
@@ -360,6 +359,12 @@ def pytest_configure(config):
         config.addinivalue_line("markers", line)
 
 
+def id_matches(test_id: str, pattern: str) -> bool:
+    """'*' is the only wildcard: test IDs contain [param] brackets, which fnmatch would read
+    as character classes."""
+    return re.fullmatch(".*".join(re.escape(p) for p in pattern.split("*")), test_id) is not None
+
+
 def test_id_for(item) -> str:
     stage = item.get_closest_marker("stage")
     if stage is None:
@@ -394,8 +399,8 @@ def pytest_collection_modifyitems(session, config, items):
         seen[tid] = item.nodeid
         item.user_properties.append(("theseus_id", tid))
         stage = int(item.get_closest_marker("stage").args[0])
-        drop = stage > STAGE or any(fnmatch.fnmatchcase(tid, g) for g in retired)
-        if keep_globs and not any(fnmatch.fnmatchcase(tid, g) for g in keep_globs):
+        drop = stage > STAGE or any(id_matches(tid, g) for g in retired)
+        if keep_globs and not any(id_matches(tid, g) for g in keep_globs):
             drop = True
         (deselected if drop else selected).append(item)
     if deselected:
