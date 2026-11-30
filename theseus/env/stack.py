@@ -137,6 +137,20 @@ def _wait_services(stack: str, timeout_s: float = 120) -> None:
     raise TimeoutError(f"services of {stack} not healthy: {dict(zip(SERVICES, states))}")
 
 
+def reload_proxies(stack: str) -> None:
+    """Reload the LB and gateway nginx so they re-resolve replica IPs at once.
+
+    A recreated (or sometimes restarted) replica gets a new IP. nginx's `resolve`
+    would pick it up eventually, but until then it keeps connecting to the old,
+    dead address; a graceful reload re-resolves immediately and drops nothing.
+    """
+    for svc in ("lb", "gateway"):
+        name = d.container_name(stack, svc)
+        conf = "/etc/theseus/lb.conf" if svc == "lb" else "/tmp/nginx.conf"
+        d.run(["exec", name, "nginx", "-c", conf, "-s", "reload"], check=False, timeout=30)
+    time.sleep(0.3)
+
+
 # ---------------------------------------------------------------- control api process
 def _start_control_api(spec: C.StackSpec) -> None:
     sd = stack_dir(spec.stack)
@@ -261,6 +275,7 @@ def start_replica(stack: str, replica: str) -> None:
             dc(stack, ["up", "-d", "--no-deps", replica], timeout=300)
         else:
             d.run(["start", d.container_name(stack, replica)], timeout=120)
+        reload_proxies(stack)
     log_event(stack, "start_replica", replica=replica)
 
 
@@ -278,6 +293,7 @@ def restart_all(stack: str, timeout_s: float = 180) -> None:
         _wait_services(stack)
         dc(stack, ["start", *reps], timeout=300)
         dc(stack, ["restart", "-t", "5", "lb"], timeout=120)
+        reload_proxies(stack)
         log_event(stack, "restart_all")
     wait_healthy(stack, timeout_s)
 
@@ -293,6 +309,7 @@ def rolling_deploy(stack: str, image: str, health_timeout_s: int = 120) -> bool:
             save_spec(spec)
             dc(stack, ["up", "-d", "--no-deps", "--force-recreate", r], timeout=600)
             done.append(r)
+            reload_proxies(stack)
             if not wait_urls([f"http://127.0.0.1:{spec.host_ports[r]}"], health_timeout_s):
                 log_event(stack, "rolling_deploy_failed", replica=r, image=image)
                 # Roll back every replica we touched, newest first.
@@ -301,6 +318,7 @@ def rolling_deploy(stack: str, image: str, health_timeout_s: int = 120) -> bool:
                 save_spec(spec)
                 for rr in reversed(done):
                     dc(stack, ["up", "-d", "--no-deps", "--force-recreate", rr], timeout=600)
+                    reload_proxies(stack)
                     wait_urls([f"http://127.0.0.1:{spec.host_ports[rr]}"], health_timeout_s)
                 _normalise_images(spec)
                 log_event(stack, "rolled_back", image=image)
@@ -366,7 +384,8 @@ def restore(stack: str, name: str, timeout_s: float = 180) -> None:
     spec = load_spec(stack)
     reps = spec.replica_names()
     with lock(stack):
-        dc(stack, ["stop", "-t", "10", *reps], timeout=300)
+        # Replicas are about to be restarted on wiped data: no need for a graceful stop.
+        dc(stack, ["stop", "-t", "1", *reps], timeout=300)
         dc(stack, ["stop", "-t", "30", *SERVICES], timeout=300)
         for v in VOLUMES:
             _helper([f"find /v -mindepth 1 -delete && tar -C /v -xzf /in/{v}.tgz"],
@@ -374,6 +393,7 @@ def restore(stack: str, name: str, timeout_s: float = 180) -> None:
         dc(stack, ["start", *SERVICES], timeout=300)
         _wait_services(stack)
         dc(stack, ["start", *reps], timeout=300)
+        reload_proxies(stack)
         log_event(stack, "restore", name=name)
     wait_healthy(stack, timeout_s)
 

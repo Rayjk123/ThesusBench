@@ -210,6 +210,8 @@ def compose_dict(spec: StackSpec, conf_dir: Path) -> dict:
             "environment": {**app_env, "REPLICA": r},
             "networks": {"default": {"aliases": [r]}},
             "restart": "unless-stopped",
+            "init": True,  # tini as PID 1: SIGTERM reaches the app, so stops are quick
+            "stop_grace_period": "5s",
             "cpus": REPLICA_CPUS,
             "mem_limit": REPLICA_MEM,
             "memswap_limit": REPLICA_MEM,
