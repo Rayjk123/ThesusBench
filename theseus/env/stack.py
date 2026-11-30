@@ -398,8 +398,45 @@ def restore(stack: str, name: str, timeout_s: float = 180) -> None:
     wait_healthy(stack, timeout_s)
 
 
+def reset_data(stack: str, timeout_s: float = 180) -> None:
+    """Wipe Postgres and Mongo to brand-new empty databases, then restart replicas."""
+    spec = load_spec(stack)
+    reps = spec.replica_names()
+    with lock(stack):
+        dc(stack, ["stop", "-t", "1", *reps], timeout=300)
+        dc(stack, ["stop", "-t", "30", *SERVICES], timeout=300)
+        for v in VOLUMES:
+            _helper(["find /v -mindepth 1 -delete"], [f"{_volume(stack, v)}:/v"])
+        dc(stack, ["start", *SERVICES], timeout=300)
+        _wait_services(stack)
+        dc(stack, ["start", *reps], timeout=300)
+        reload_proxies(stack)
+        log_event(stack, "reset_data")
+    wait_healthy(stack, timeout_s)
+
+
+def restart_replicas(stack: str, replicas: list[str] | None = None, timeout_s: float = 120) -> None:
+    spec = load_spec(stack)
+    reps = replicas or spec.replica_names()
+    bad = set(reps) - set(spec.replica_names())
+    if bad:
+        raise ValueError(f"unknown replicas {sorted(bad)}")
+    with lock(stack):
+        for r in reps:  # one at a time, so the LB keeps serving
+            d.run(["restart", "-t", "5", d.container_name(stack, r)], timeout=120)
+            reload_proxies(stack)
+            wait_urls([f"http://127.0.0.1:{spec.host_ports[r]}"], timeout_s)
+        log_event(stack, "restart_replicas", replicas=reps)
+
+
+def logs(stack: str, service: str, tail: int = 200) -> str:
+    p = d.run(["logs", "--timestamps", "--tail", str(int(tail)), d.container_name(stack, service)],
+              check=False, timeout=60)
+    return p.stdout + p.stderr
+
+
 # ---------------------------------------------------------------- image build
-def build_image(repo: Path, tag: str, timeout_s: int = 900) -> str:
+def build_image(repo: Path, tag: str, timeout_s: int = 900, log_path: Path | None = None) -> str:
     """Build `repo`'s Dockerfile with RUN steps on the internal build network.
 
     The only host reachable from RUN steps is pkg-proxy; PIP_INDEX_URL and
@@ -428,7 +465,9 @@ def build_image(repo: Path, tag: str, timeout_s: int = 900) -> str:
             mode = "plain"
             reason = f"package proxy unavailable: {e}"
     args = []
-    for k, v in BUILD_ENV.items():
+    # PIP_TRUSTED_HOST is not in the frozen BUILD_ENV, but pip ignores a plain-http
+    # index without it (see notes/env.md, proposed contract changes).
+    for k, v in {**BUILD_ENV, "PIP_TRUSTED_HOST": "pkg-proxy"}.items():
         args += ["--build-arg", f"{k}={v}"]
     t0 = time.time()
     if mode == "restricted":
@@ -436,6 +475,9 @@ def build_image(repo: Path, tag: str, timeout_s: int = 900) -> str:
                   timeout=timeout_s, check=False, env={"DOCKER_BUILDKIT": "0"})
     else:
         p = d.run(["build", "-t", tag, *args, repo], timeout=timeout_s, check=False)
+    if log_path is not None:
+        Path(log_path).parent.mkdir(parents=True, exist_ok=True)
+        Path(log_path).write_text(f"# mode={mode}\n{p.stdout}\n{p.stderr}")
     rec = {"ts": t0, "repo": str(repo), "tag": tag, "mode": mode, "rc": p.returncode,
            "seconds": round(time.time() - t0, 1)}
     if mode == "plain" and os.environ.get("THESEUS_BUILD_MODE") != "plain":

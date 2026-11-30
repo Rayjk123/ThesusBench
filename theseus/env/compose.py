@@ -120,6 +120,7 @@ def gateway_conf(spec: StackSpec) -> str:
                 proxy_pass http://host.docker.internal:{spec.control_api_port};
                 proxy_read_timeout 1200s;
                 proxy_set_header X-Theseus-Stack {spec.stack};
+                proxy_set_header X-Real-IP $remote_addr;
             }}
         }}"""
     return f"""worker_processes 1;
