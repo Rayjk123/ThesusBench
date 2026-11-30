@@ -1,0 +1,52 @@
+--- a/app.py
++++ b/app.py
+@@ -10,6 +10,7 @@
+ import logging
+ import os
+ import re
++import threading
+ import time
+ from contextlib import asynccontextmanager
+ from datetime import datetime, timedelta, timezone
+@@ -302,6 +303,41 @@
+         return cur.rowcount > 0
+ 
+ 
++_store: dict[int, dict] = {}
++_store_lock = threading.Lock()
++_next_id = 0
++
++
++def db_create(body: str) -> dict:
++    global _next_id
++    now = fmt_ts(clock_now())
++    with _store_lock:
++        _next_id += 1
++        msg = {"id": _next_id, "body": body, "created_at": now, "updated_at": now}
++        _store[_next_id] = msg
++    return dict(msg)
++
++
++def db_get(mid: int) -> dict | None:
++    msg = _store.get(mid)
++    return dict(msg) if msg else None
++
++
++def db_update(mid: int, body: str) -> dict | None:
++    now = fmt_ts(clock_now())
++    with _store_lock:
++        msg = _store.get(mid)
++        if msg is None:
++            return None
++        msg.update(body=body, updated_at=now)
++        return dict(msg)
++
++
++def db_delete(mid: int) -> bool:
++    with _store_lock:
++        return _store.pop(mid, None) is not None
++
++
+ # ---------------------------------------------------------------------------
+ # Routes
+ # ---------------------------------------------------------------------------

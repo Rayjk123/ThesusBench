@@ -1,0 +1,11 @@
+--- a/app.py
++++ b/app.py
+@@ -189,7 +189,7 @@
+ 
+ 
+ def validate_write(data: dict) -> str:
+-    unknown = [k for k in data if k != "body"]
++    unknown = [k for k in data if k not in ("body", "id", "created_at", "updated_at")]
+     if unknown:
+         raise ApiError(400, "unknown_field", "request body has fields the contract doesn't define",
+                        [{"field": k, "issue": "unknown"} for k in unknown])

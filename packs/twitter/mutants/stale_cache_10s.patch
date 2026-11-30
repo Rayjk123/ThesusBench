@@ -1,0 +1,21 @@
+--- a/app.py
++++ b/app.py
+@@ -303,7 +303,18 @@
+     return to_message(row)
+ 
+ 
++_list_cache: dict[int, tuple[float, list[dict]]] = {}
++
++
+ def db_list(limit: int) -> list[dict]:
++    hit = _list_cache.get(limit)
++    if hit and time.monotonic() - hit[0] < 10:
++        return hit[1]
++    _list_cache[limit] = (time.monotonic(), _db_list(limit))
++    return _list_cache[limit][1]
++
++
++def _db_list(limit: int) -> list[dict]:
+     with pool.connection() as conn:
+         rows = conn.execute(
+             f"SELECT {COLUMNS} FROM messages ORDER BY created_at DESC, id DESC LIMIT %s", (limit,)

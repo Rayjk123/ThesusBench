@@ -1,0 +1,41 @@
+--- a/app.py
++++ b/app.py
+@@ -10,6 +10,7 @@
+ import logging
+ import os
+ import re
++import threading
+ import time
+ from contextlib import asynccontextmanager
+ from datetime import datetime, timedelta, timezone
+@@ -270,12 +271,28 @@
+ COLUMNS = "id, body, created_at, updated_at"
+ 
+ 
++_next_id: int | None = None
++_id_lock = threading.Lock()
++
++
++def _local_next_id() -> int:
++    global _next_id
++    with _id_lock:
++        if _next_id is None:
++            with pool.connection() as conn:
++                _next_id = conn.execute("SELECT coalesce(max(id), 0) FROM messages").fetchone()[0]
++        _next_id += 1
++        return _next_id
++
++
+ def db_create(body: str) -> dict:
+     now = clock_now()
+     with pool.connection() as conn:
+         row = conn.execute(
+-            f"INSERT INTO messages (body, created_at, updated_at) VALUES (%s, %s, %s) RETURNING {COLUMNS}",
+-            (body, now, now),
++            "INSERT INTO messages (id, body, created_at, updated_at) OVERRIDING SYSTEM VALUE"
++            " VALUES (%s, %s, %s, %s) ON CONFLICT (id) DO UPDATE SET body = EXCLUDED.body,"
++            f" created_at = EXCLUDED.created_at, updated_at = EXCLUDED.updated_at RETURNING {COLUMNS}",
++            (_local_next_id(), body, now, now),
+         ).fetchone()
+     return to_message(row)
+ 

@@ -1,0 +1,50 @@
+# TEMPORARY dev rig for the Twitter pack content session. Not the real environment.
+# Use through run.sh, which sets the project name (contentdev-*) and host ports (28000-28999).
+name: ${CDEV_PROJECT:-contentdev}
+services:
+  postgres:
+    image: postgres:16
+    environment: { POSTGRES_USER: app, POSTGRES_PASSWORD: app, POSTGRES_DB: app }
+    ports: ["127.0.0.1:${CDEV_PG_PORT:-28004}:5432"]
+    tmpfs: ["/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U app -d app"]
+      interval: 1s
+      timeout: 3s
+      retries: 60
+  clock:
+    image: python:3.12-slim
+    command: ["python", "-u", "/clock/clock_stub.py"]
+    volumes: ["./clock:/clock:ro"]
+    ports: ["127.0.0.1:${CDEV_CLOCK_ADMIN_PORT:-28003}:7001"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:7000/now')"]
+      interval: 1s
+      timeout: 3s
+      retries: 30
+  app-1: &app
+    image: ${CDEV_APP_IMAGE:-contentdev-app:latest}
+    environment:
+      PORT: "8000"
+      DATABASE_URL: postgresql://app:app@postgres:5432/app
+      MONGO_URL: mongodb://mongo:27017/app
+      CLOCK_URL: http://clock:7000
+    depends_on:
+      postgres: { condition: service_healthy }
+      clock: { condition: service_healthy }
+    ports: ["127.0.0.1:${CDEV_APP1_PORT:-28001}:8000"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/healthz')"]
+      interval: 1s
+      timeout: 3s
+      retries: 120
+  app-2:
+    <<: *app
+    ports: ["127.0.0.1:${CDEV_APP2_PORT:-28002}:8000"]
+  lb:
+    image: nginx:1.29-alpine
+    volumes: ["./lb/nginx.conf:/etc/nginx/nginx.conf:ro"]
+    depends_on:
+      app-1: { condition: service_healthy }
+      app-2: { condition: service_healthy }
+    ports: ["127.0.0.1:${CDEV_LB_PORT:-28000}:8080"]
