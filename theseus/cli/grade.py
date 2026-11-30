@@ -8,7 +8,13 @@ from pathlib import Path
 
 import typer
 
+# Exported as a one-command Typer app (not a bare `command`) so `theseus grade ...`
+# works even while it's the only CLI area: Typer collapses an app whose only member
+# is a single command, which would turn `theseus grade` into `theseus`.
+app = typer.Typer(no_args_is_help=True, add_completion=False)
 
+
+@app.callback(invoke_without_command=True)
 def command(
     pack: Path = typer.Option(..., "--pack", help="pack directory (holds pack.yaml)"),
     stage: int = typer.Option(..., "--stage", min=1, help="stage to grade"),

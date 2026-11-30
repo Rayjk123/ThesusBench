@@ -101,7 +101,7 @@ def grade(
 
     base = [
         sys.executable, "-m", "pytest", *_collect_paths(pack, stage, suites),
-        "-c", str(ini), "--rootdir", str(pack.root), "--import-mode=importlib",
+        "-c", str(ini), "--rootdir", str(pack.root), "--confcutdir", str(pack.root), "--import-mode=importlib",
         "-p", "no:cacheprovider", "-q", "-rN",
         "--theseus-pack", str(pack.root), "--theseus-stage", str(stage),
         "--theseus-endpoints", str(endpoints),

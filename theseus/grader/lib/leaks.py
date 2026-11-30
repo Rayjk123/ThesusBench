@@ -61,16 +61,17 @@ _BODY_BANNERS = [
 _COMPILED = [(re.compile(p, re.MULTILINE), what) for p, what in _STACK + _SQL + _PATHS + _BODY_BANNERS]
 
 
-def _strings(obj: Any) -> Iterable[str]:
+def _strings(obj: Any, keys: bool = True) -> Iterable[str]:
     if isinstance(obj, str):
         yield obj
     elif isinstance(obj, dict):
         for k, v in obj.items():
-            yield str(k)
-            yield from _strings(v)
+            if keys:
+                yield str(k)
+            yield from _strings(v, keys)
     elif isinstance(obj, list):
         for v in obj:
-            yield from _strings(v)
+            yield from _strings(v, keys)
 
 
 def _echoed(resp: httpx.Response) -> list[str]:
@@ -84,15 +85,16 @@ def _echoed(resp: httpx.Response) -> list[str]:
     if content:
         text = content.decode("utf-8", "replace")
         try:
-            out.extend(_strings(json.loads(text)))
+            out.extend(_strings(json.loads(text), keys=False))
         except ValueError:
             out.append(text)
     q = req.url.query.decode() if isinstance(req.url.query, bytes) else str(req.url.query)
     if q:
         for part in q.split("&"):
-            out.extend(unquote_plus(x) for x in part.split("=", 1))
+            out.append(unquote_plus(part.split("=", 1)[-1]))
+    # Path segments only when they look like injected input, not plain route words.
     path = unquote_plus(req.url.path)
-    out.extend(seg for seg in path.split("/") if seg)
+    out.extend(seg for seg in path.split("/") if seg and not re.fullmatch(r"[\w-]+", seg))
     return sorted({s for s in out if len(s) >= 4}, key=len, reverse=True)
 
 
