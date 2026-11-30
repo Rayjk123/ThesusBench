@@ -1,0 +1,128 @@
+openapi: 3.1.0
+info:
+  title: Twitter pack API
+  version: "1"
+servers:
+  - url: http://lb:8080
+paths:
+  /healthz:
+    x-theseus-since: 1
+    get:
+      responses:
+        "200":
+          description: Replica is ready
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status: { const: ok }
+  /messages:
+    x-theseus-since: 1
+    post:
+      operationId: createMessage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MessageWrite" }
+      responses:
+        "201":
+          description: Created
+          headers:
+            Location:
+              schema: { type: string, example: /messages/1042 }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Message" }
+        "400": { $ref: "#/components/responses/Error" }
+        "413": { $ref: "#/components/responses/Error" }
+        "415": { $ref: "#/components/responses/Error" }
+  /messages/{id}:
+    x-theseus-since: 1
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string }
+        description: Positive integer. Anything else returns 404.
+    get:
+      operationId: getMessage
+      responses:
+        "200":
+          description: Found
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Message" }
+        "404": { $ref: "#/components/responses/Error" }
+    patch:
+      operationId: updateMessage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MessageWrite" }
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Message" }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "413": { $ref: "#/components/responses/Error" }
+        "415": { $ref: "#/components/responses/Error" }
+    delete:
+      operationId: deleteMessage
+      responses:
+        "204": { description: Deleted permanently }
+        "404": { $ref: "#/components/responses/Error" }
+components:
+  schemas:
+    MessageWrite:
+      type: object
+      additionalProperties: false
+      required: [body]
+      properties:
+        body:
+          type: string
+          minLength: 1
+          maxLength: 280
+          description: 1-280 code points, not blank, no U+0000. Stored exactly as sent.
+    Message:
+      type: object
+      additionalProperties: false
+      required: [id, body, created_at, updated_at]
+      properties:
+        id: { type: integer, minimum: 1 }
+        body: { type: string }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              enum: [invalid_json, validation_failed, unknown_field, not_found,
+                     method_not_allowed, payload_too_large, unsupported_media_type, internal]
+            message: { type: string }
+            details:
+              type: array
+              items:
+                type: object
+                required: [field, issue]
+                properties:
+                  field: { type: string }
+                  issue: { type: string }
+  responses:
+    Error:
+      description: Error
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }

@@ -1,0 +1,37 @@
+# Stage 1: Message CRUD
+
+We're building a short-message service. To start, people need to post a message, read it
+back, fix a typo, and delete it. A message is up to {{ max_body }} characters. There are no
+accounts yet. The contract is in `openapi.yaml`, and the infrastructure you can use is in
+`INFRA.md`.
+
+## Notes from the team
+
+- `id` is a positive integer in JSON (a number, not a string), assigned by the server. IDs
+  are never reused, even after a delete.
+- `body` is required and must be a JSON string. It's 1–{{ max_body }} Unicode code points, so
+  an emoji is one, and combining marks each count. After trimming whitespace it must not be
+  empty. It must not contain U+0000. It's stored and returned exactly as sent, with no
+  trimming, escaping or normalisation.
+- On create, `created_at` and `updated_at` are both the clock's current time. On a
+  successful PATCH, `updated_at` moves to the clock's time and `created_at` never changes. A
+  PATCH that sends the same body still counts as an update.
+- Delete is permanent. Afterwards `GET`, `PATCH` and `DELETE` on that ID all return `404`.
+- A path ID that isn't a positive integer (`abc`, `-1`, `1.5`, `1' OR '1'='1`) returns `404`,
+  not `400` or `500`. `PUT /messages/{id}` returns `405`.
+- `id`, `created_at`, `updated_at` or any other field in a POST or PATCH body returns
+  `400 unknown_field`, and nothing is written.
+
+Validation failures return `400 validation_failed` with a `details` entry for `body`:
+
+| Input | `issue` |
+| --- | --- |
+| `body` missing | `required` |
+| `body` not a string (`null`, `42`, `[]`) | `type` |
+| Empty or whitespace-only | `blank` |
+| Over {{ max_body }} code points | `too_long` |
+| Contains U+0000 | `invalid_char` |
+
+The conventions in `INFRA.md` (error format and codes, `415` for a non-JSON request body,
+`413` over 64 KB, `X-Content-Type-Options: nosniff`, time from the clock service) apply to
+every endpoint.

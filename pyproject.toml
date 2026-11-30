@@ -21,7 +21,13 @@ grader = [
   "openapi-core>=0.19",
   "jinja2>=3.1",
 ]
-pack = []
+pack = [
+  "pytest>=8",
+  "pytest-xdist>=3.6",
+  "openapi-spec-validator>=0.7",
+  "jinja2>=3.1",
+  "psycopg[binary]>=3.2",
+]
 dev = ["pytest>=8", "ruff>=0.5"]
 
 [project.scripts]
