@@ -114,8 +114,8 @@ No allowlist. Cache freezing (for published runs) is not done.
 start them again. `restore`: stop replicas (1s grace) and services, wipe and untar,
 start services, wait for their healthchecks, start replicas, reload proxies, wait
 healthy. Snapshots survive `down` (only compose/conf/spec/endpoints are removed).
-Measured on hello: snapshot ~5s, restore ~16s before the fast replica stop; mostly
-Mongo start + `mongosh` healthcheck.
+Measured on hello: snapshot ~5s; restore ~16s before replicas got `init: true` and a
+1s stop grace, 7.2s after (mostly Mongo start + `mongosh` healthcheck).
 
 ### Other API semantics worth knowing
 
@@ -199,3 +199,17 @@ gateway's pub IP) all fail.
    in-stack hosts `gateway` (aliases `gw-int`, `control-api` on working stacks).
 5. Section 5: document that `restart_all` doesn't restart the clock (state would be
    lost), and that `start_replica` doesn't wait for health.
+
+## Last full run
+
+```
+$ uv run pytest tests/env -q
+45 passed, 1 warning in 210.66s (0:03:30)
+```
+test_stack.py was also run 3 times back to back after the drain/HTTP-hop fix: 3/3 green.
+CLI deploy checked by hand: `theseus env deploy --stack envdev-a --repo docker/hello`
+-> "deployed", rc 0; `--image envdev-hello:broken --health-timeout 8` -> "deploy FAILED,
+rolled back", rc 1.
+
+Cleanup after the session: all envdev-* stacks, the envdev-pkgproxy project, their
+networks and volumes, and the envdev-*/theseus-* images were removed.
