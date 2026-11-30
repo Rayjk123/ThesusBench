@@ -217,6 +217,8 @@ def test_malformed_retires_rejected(tmp_path, content, match):
     ("- name: Bad-Name\n  base: '01'\n  expect_failing: [01.feature.a]\n", "bad name"),
     ("- name: x\n  base: one\n  expect_failing: [01.feature.a]\n", "two-digit"),
     ("- name: x\n  base: '01'\n  expect_failing: []\n", "non-empty"),
+    ("- name: x\n  base: '01'\n  expect_failing: []\n  caught_by: lint\n", "caught_by"),
+    ("- name: x\n  base: '01'\n  expect_failing: [01.feature.a]\n  extra: 1\n", "unknown keys"),
 ])
 def test_malformed_mutants_rejected(tmp_path, content, match):
     root = _copy(tmp_path)
@@ -234,3 +236,15 @@ def test_validate_reports_missing_pieces(tmp_path):
     assert any("02-list: stage directory missing" in p for p in problems)
     assert any("03-offset-paging/openapi.yaml: missing" in p for p in problems)
     assert any("patch missing for mutant trims_body" in p for p in problems)
+
+
+def test_mutant_caught_outside_pytest(tmp_path):
+    import shutil
+    from pathlib import Path
+    src = Path(__file__).parent / "fixtures" / "samplepack"
+    root = tmp_path / "p"
+    shutil.copytree(src, root)
+    (root / "mutants" / "mutants.yaml").write_text(
+        "- name: trims_body\n  base: '01'\n  expect_failing: []\n  caught_by: rollout\n")
+    (m,) = load_pack(root).mutants()
+    assert m.expect_failing == () and m.caught_by == "rollout"

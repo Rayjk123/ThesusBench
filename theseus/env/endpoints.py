@@ -17,5 +17,6 @@ APP_ENV = {
 }
 BUILD_ENV = {
     "PIP_INDEX_URL": f"http://{PKG_PROXY_HOST}:{PYPI_PORT}/root/pypi/+simple/",
+    "PIP_TRUSTED_HOST": PKG_PROXY_HOST,  # pip ignores a plain-http index otherwise
     "NPM_CONFIG_REGISTRY": f"http://{PKG_PROXY_HOST}:{NPM_PORT}/",
 }

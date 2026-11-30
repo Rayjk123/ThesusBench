@@ -43,12 +43,16 @@ class Retires:
         return any(glob_match(g, test_id) for g in self.globs)
 
 
+CAUGHT_BY = ("load", "rollout")
+
+
 @dataclass(frozen=True)
 class Mutant:
     name: str
     base: str
     expect_failing: tuple[str, ...]
     patch: Path
+    caught_by: str | None = None  # "load" | "rollout": caught outside pytest
 
     @property
     def base_dir(self) -> Path:
@@ -242,9 +246,16 @@ class Pack:
                 base = f"{base:02d}"
             if not isinstance(base, str) or not re.fullmatch(r"\d{2}", base):
                 raise PackError(f"{p}[{i}]: base must be a two-digit stage like '01'")
-            if not isinstance(ef, list) or not ef or not all(isinstance(x, str) for x in ef):
-                raise PackError(f"{p}[{i}]: expect_failing must be a non-empty list of test ids")
-            out.append(Mutant(name, base, tuple(ef), self.root / "mutants" / f"{name}.patch"))
+            caught_by = m.get("caught_by")
+            if caught_by not in (None, *CAUGHT_BY):
+                raise PackError(f"{p}[{i}]: caught_by must be one of {list(CAUGHT_BY)}")
+            if extra := set(m) - {"name", "base", "expect_failing", "caught_by"}:
+                raise PackError(f"{p}[{i}]: unknown keys {sorted(extra)}")
+            if not isinstance(ef, list) or not all(isinstance(x, str) for x in ef):
+                raise PackError(f"{p}[{i}]: expect_failing must be a list of test ids")
+            if not ef and caught_by is None:
+                raise PackError(f"{p}[{i}]: expect_failing must be non-empty unless caught_by is set")
+            out.append(Mutant(name, base, tuple(ef), self.root / "mutants" / f"{name}.patch", caught_by))
         return out
 
     # -- validation -----------------------------------------------------------
@@ -274,7 +285,7 @@ class Pack:
                 if not m.patch.exists():
                     problems.append(f"{m.patch}: patch missing for mutant {m.name}")
                 for t in m.expect_failing:
-                    if not TEST_ID_RE.match(t.replace("*", "x")):
+                    if not TEST_ID_RE.match(t.replace("*", "x").replace("?", "x")):
                         problems.append(f"mutant {m.name}: {t!r} is not a test id or glob")
         except PackError as e:
             problems.append(str(e))

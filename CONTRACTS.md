@@ -1,8 +1,8 @@
 # TheseusBench: shared contracts
 
-These are the interfaces three parallel build sessions depend on. They are
-**frozen**. If you need a change, don't make it; write it under "Proposed contract
-changes" in your `NOTES.md` and work around it.
+These are the interfaces the harness's parts depend on. Change them only on purpose,
+in the same commit as the code that follows them. Revision 2 (2026-11-30) applied the
+changes the env, grader and content build sessions proposed.
 
 The full spec is the Claude Doc "TheseusBench — Spec"
 (https://claude.ai/artifact/HJj4SKDCPHV6Tm5ZzrGnoP). It has three tabs: the main
@@ -39,9 +39,16 @@ Inside a stack's network:
 | `app-1`, `app-2` | 8000 | The app image under test |
 | `postgres` | 5432 | postgres:16, db `app`, user `app`, password `app` |
 | `mongo` | 27017 | mongo:7, db `app` |
-| `clock` | 7000 | Clock service, public API only |
+| `clock` | 7000 | Clock service, public API. Admin port 7001 answers `403` without the stack's admin token, which only the gateway holds. |
 | `pkg-proxy` | 4873 / 3141 | Verdaccio (npm) / devpi (PyPI) caching proxies. Shared across stacks. |
-| `control-api` | 7100 | Working stack only. The agent's handle on its deployment. |
+| `control-api` | 7100 | Working stack only. The agent's handle on its deployment. An alias of the gateway. |
+| `gateway` | (alias `gw-int`) | nginx that publishes the stack's ports to the host and forwards `control-api` to the harness |
+
+The stack network is Docker `internal: true`: no route out, and no route to the host
+(`host.docker.internal`). Only the gateway is on a second network, and it publishes
+ports bound to `127.0.0.1`. The LB and gateway send `server_tokens off` and pass the
+app's own `Server` header through unchanged. The LB accepts bodies up to 10 MB, so the
+app (not nginx) answers oversized requests.
 
 The harness and grader run **on the host**. Each stack publishes these ports bound to
 `127.0.0.1` only, so containers (including the agent) can't reach them: the LB, each
@@ -72,11 +79,19 @@ it through the `THESEUS_ENDPOINTS` environment variable (a path).
 | `MONGO_URL` | `mongodb://mongo:27017/app` |
 | `CLOCK_URL` | `http://clock:7000` |
 | `PIP_INDEX_URL` | `http://pkg-proxy:3141/root/pypi/+simple/` (build time) |
+| `PIP_TRUSTED_HOST` | `pkg-proxy` (build time; pip refuses a plain-http index without it) |
 | `NPM_CONFIG_REGISTRY` | `http://pkg-proxy:4873/` (build time) |
 
 The app's repo has a `Dockerfile` at its root. The image serves HTTP on `PORT`, answers
 `GET /healthz` with `200 {"status":"ok"}` once ready, and runs its own migrations on
 start, safely with two replicas starting at once. Python or Node only.
+
+The build-time variables are passed as `--build-arg`. A build arg is visible to `RUN`
+steps only if the Dockerfile declares it, so the Dockerfile must have
+`ARG PIP_INDEX_URL`, `ARG PIP_TRUSTED_HOST` and/or `ARG NPM_CONFIG_REGISTRY` before the
+install step. Builds use Docker's classic builder (it is the only one that can put `RUN`
+on the package-proxy network), so BuildKit-only syntax (`RUN --mount`, heredocs) isn't
+supported. The agent's `INFRA.md` says the same.
 
 ## 4. Clock service
 
@@ -85,7 +100,8 @@ Public, on port 7000 (apps use this):
 - `GET /now` returns `{"now": "2026-01-05T09:30:00.000Z", "epoch_ms": 1767605400000}`.
   The format is RFC 3339, UTC, milliseconds, `Z`.
 
-Admin, on port 7001, published to the host only, never on the stack network:
+Admin, on port 7001. Reachable on the stack network but every call there gets `403`:
+only the gateway adds the admin token, and the gateway publishes it to the host only.
 
 | Call | Effect |
 |---|---|
@@ -95,13 +111,22 @@ Admin, on port 7001, published to the host only, never on the stack network:
 | `POST /admin/reset` | Real time, not frozen, offset 0 |
 | `GET /admin/state` | `{"frozen": bool, "now": "<iso>", "offset_ms": int}` |
 
-Clock time never goes backwards except through `reset`.
+Clock time never goes backwards except through `reset` or `freeze` with an explicit `at`,
+which are deliberate sets: `at` may be earlier than the current clock time (to pin a
+fixed date, or to seed history). `freeze(null)`, `advance`, `resume` and running time
+never move it backwards.
 
 ## 5. Harness-side environment API (`theseus/env/api.py`)
 
 The grader's `deployment` fixture and the orchestrator call these Python functions. `env`
 implements them, and `grader` uses them (with a fake in its own tests). See the
 signatures in `theseus/env/api.py`.
+
+- `restart_all` restarts the replicas, the LB, Postgres and Mongo, and returns once
+  healthy. Data in volumes survives. The clock and the gateway keep running, so the
+  frozen time, the offset and the published ports don't change.
+- `start_replica` returns once the container is started; it doesn't wait for `/healthz`.
+  Call `wait_healthy` for that.
 
 ## 6. Packs
 
@@ -120,8 +145,19 @@ packs/<pack>/
     load/load.yaml + *.js         # optional
   reference/NN/                   # full app for stage NN, Dockerfile at root
   mutants/<name>.patch            # unified diff against reference/<base>
-  mutants/mutants.yaml            # [{name, base: "01", expect_failing: [test ids]}]
+  mutants/mutants.yaml            # [{name, base: "01", expect_failing: [test ids], caught_by?}]
+  INFRA.md                        # optional: conventions appended to the agent's INFRA.md
 ```
+
+`caught_by` is `load` or `rollout` for a mutant that no pytest test catches (the load
+threshold or the rollout error rate does). `expect_failing` may then be empty; without
+`caught_by` it must be non-empty.
+
+**`INFRA.md`.** The orchestrator gives the agent one `INFRA.md`: the harness's own part
+(services, hosts, env vars, package proxy, build rules from section 3), followed by the
+pack's `packs/<pack>/INFRA.md` if it has one. Conventions the hidden tests depend on
+across every endpoint (error envelope and codes, 413, 415, headers, clock) go in the
+pack fragment, not in a single stage's ticket.
 
 **OpenAPI slicing.** The loader takes stage N's `openapi.yaml`, removes every path,
 operation, parameter or schema property whose `x-theseus-since` is greater than N, then
@@ -140,21 +176,56 @@ Markers (registered by the grader plugin):
 @pytest.mark.serial
 ```
 
-`stage` and `suite` may be set in a module with `pytestmark`. If `suite` is missing, it
-comes from the folder name (`tests/feature/` gives `feature`).
+`stage` and `suite` may be set in a module with `pytestmark`. If `stage` is missing, it
+comes from the `stages/NN-slug/` folder the file is in. If `suite` is missing, it comes
+from the folder name (`tests/feature/` gives `feature`). A test with neither, an unknown
+suite, or a duplicate ID makes the run's verdict `error`.
+
+**Timeout.** Each test has a timeout, 60 s by default (`theseus grade --timeout`). A slow
+test may raise its own with `@pytest.mark.timeout(seconds)`. Expiry is failure kind
+`timeout`.
 
 **Test ID:** `f"{stage:02d}.{suite}.{name}"`, where `name` is the test function name
 without its `test_` prefix, plus `[param-id]` for parametrized tests. For example:
 `03.feature.walk_all_pages`, `01.security.sqli_body[drop_table]`. Function names
 must be unique within a stage and suite.
 
+**ID globs** (in `retires.yaml` and `expect_failing`): `*` matches any run of characters
+and `?` one character. `[` and `]` are literal, because parametrized IDs contain them:
+`01.security.sqli_body[*]` matches every case of that test.
+
 **Fixtures:** names, types and behaviour are in `theseus/grader/interfaces.py`.
+
+**Contract validation.** The `api` fixture validates every response against the stage's
+sliced OpenAPI and treats every response object as closed (`additionalProperties:
+false`) unless the OpenAPI sets `additionalProperties` itself. So a pack must declare
+every response field. An undocumented status, field or required header raises
+`ContractViolation`. Requests aren't validated, since tests send bad input on purpose.
 Pack tests may only use those fixtures, plus `pytest` builtins and the helpers in
 `theseus.grader.lib` (also listed in `interfaces.py`).
 
 **Persistence:** `persistence/expect.py` defines
-`expect(record: dict) -> Expect`. `Expect` lives in `theseus.grader.interfaces`.
+`expect(record: dict) -> Expect | None`. `None` skips the record. `Expect` lives in
+`theseus.grader.interfaces`. The grader adds one check per ledger record, with ID
+`NN.persistence.ledger[<key>]`.
+
+**Ledger location:** `runs/<run>/ledger.jsonl`, passed to the grader as
+`THESEUS_LEDGER`. Order of precedence: `--theseus-ledger`, then `$THESEUS_LEDGER`, then
+`ledger.jsonl` next to `endpoints.json`.
 
 ## 8. Results
 
-`results/NN.json` validates against `schemas/results.schema.json`.
+`results/NN.json` validates against `schemas/results.schema.json`. Each entry in a
+suite's `failures` is an object `{id, kind, message?}`, with `kind` one of
+`assertion`, `contract`, `error`, `timeout`.
+
+`contract_violations` counts failed tests whose kind is `contract`. The counter itself
+doesn't gate the stage, but each of those tests still counts as failed in its suite, so
+it does count against the suite's pass rate.
+
+## 9. CLI
+
+`theseus/cli/__init__.py` mounts each area's module as a sub-command with `add_typer`.
+A module exports either `app` (a Typer app) or `command` (a function, wrapped in its own
+Typer app). Never register a bare command on the root app: Typer collapses a
+one-command app and the sub-command name stops working.

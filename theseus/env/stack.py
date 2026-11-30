@@ -489,9 +489,7 @@ def build_image(repo: Path, tag: str, timeout_s: int = 900, log_path: Path | Non
             mode = "plain"
             reason = f"package proxy unavailable: {e}"
     args = []
-    # PIP_TRUSTED_HOST is not in the frozen BUILD_ENV, but pip ignores a plain-http
-    # index without it (see notes/env.md, proposed contract changes).
-    for k, v in {**BUILD_ENV, "PIP_TRUSTED_HOST": "pkg-proxy"}.items():
+    for k, v in BUILD_ENV.items():
         args += ["--build-arg", f"{k}={v}"]
     t0 = time.time()
     if mode == "restricted":

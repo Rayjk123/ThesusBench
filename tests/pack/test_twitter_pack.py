@@ -78,7 +78,8 @@ def test_mutants_yaml_shape():
     mutants = yaml.safe_load((PACK / "mutants" / "mutants.yaml").read_text())
     assert len(mutants) == 15
     for m in mutants:
-        assert set(m) == {"name", "base", "expect_failing"}
+        assert {"name", "base", "expect_failing"} <= set(m) <= {"name", "base", "expect_failing", "caught_by"}
+        assert m["expect_failing"] or m.get("caught_by") in ("load", "rollout")
         assert (PACK / "reference" / m["base"] / "Dockerfile").exists()
         assert (PACK / "mutants" / f"{m['name']}.patch").exists()
         for tid in m["expect_failing"]:

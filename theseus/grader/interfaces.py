@@ -128,5 +128,6 @@ Unique = Callable[..., str]
 # ---------------------------------------------------------------------------
 # theseus.grader.lib.leaks.assert_no_leak(resp)   -> fails if the body or headers show
 #     a stack trace, SQL text, file paths, or framework/version banners.
-# theseus.grader.lib.codepoints(s) -> int
+# theseus.grader.lib.codepoints(s) -> int        a function (not a module): the number of
+#                                                Unicode code points in s, i.e. len(s) on a str
 # theseus.grader.lib.iso.parse(s) -> datetime  (strict RFC 3339 with ms and Z)

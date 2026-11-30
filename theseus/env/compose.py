@@ -134,6 +134,7 @@ stream {{
 }}
 http {{
     access_log off;
+    server_tokens off;
     resolver 127.0.0.11 valid=2s ipv6=off;
     upstream u_clock_admin {{ zone u_clock_admin 64k; server {E.CLOCK_HOST}:{E.CLOCK_ADMIN_PORT} resolve; }}
     # The LB port is an HTTP proxy, not a stream: when the LB reloads (drain during a
@@ -145,6 +146,7 @@ http {{
         client_max_body_size 0;
         location / {{
             proxy_pass http://u_lb;
+            proxy_pass_header Server;
             proxy_http_version 1.1;
             proxy_set_header Connection "";
             proxy_set_header Host $http_host;
@@ -194,6 +196,7 @@ pid /tmp/nginx.pid;
 events {{ worker_connections 2048; }}
 http {{
     access_log off;
+    server_tokens off;
     resolver 127.0.0.11 valid=2s ipv6=off;
     upstream app {{
         zone app 64k;
@@ -205,6 +208,7 @@ http {{
         client_max_body_size 10m;
         location / {{
             proxy_pass http://app;
+            proxy_pass_header Server;
             proxy_http_version 1.1;
             proxy_set_header Connection "";
             proxy_set_header Host $host;
