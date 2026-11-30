@@ -1,0 +1,41 @@
+[project]
+name = "theseus"
+version = "0.0.1"
+description = "TheseusBench: a long-horizon agent coding benchmark"
+requires-python = ">=3.12"
+dependencies = [
+  "typer>=0.12",
+  "pyyaml>=6",
+  "jsonschema>=4.22",
+  "httpx>=0.27",
+]
+
+[project.optional-dependencies]
+# Each build session adds dependencies to its own group only.
+env = [
+  "docker>=7",
+]
+grader = [
+  "pytest>=8",
+  "pytest-xdist>=3.6",
+  "openapi-core>=0.19",
+  "jinja2>=3.1",
+]
+pack = []
+dev = ["pytest>=8", "ruff>=0.5"]
+
+[project.scripts]
+theseus = "theseus.cli:app"
+
+[project.entry-points.pytest11]
+theseus = "theseus.grader.plugin"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["theseus"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

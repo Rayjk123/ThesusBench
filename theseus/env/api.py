@@ -1,0 +1,64 @@
+"""Harness-side environment API. Signatures are frozen (CONTRACTS.md section 5).
+
+The env session implements the bodies. The grader and orchestrator call only these.
+A stack is identified by its name, e.g. "demo-clean".
+"""
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Literal
+
+StackRole = Literal["production", "working", "clean"]
+
+
+def up(stack: str, image: str, role: StackRole = "clean", replicas: int = 2) -> Path:
+    """Start a stack running `image` and wait until both replicas are healthy.
+
+    Returns the path to runs/<stack>/endpoints.json.
+    """
+    raise NotImplementedError
+
+
+def down(stack: str, remove_volumes: bool = True) -> None:
+    raise NotImplementedError
+
+
+def build_image(repo: Path, tag: str, timeout_s: int = 900) -> str:
+    """Build `repo`'s root Dockerfile with no network except pkg-proxy. Returns the image ID."""
+    raise NotImplementedError
+
+
+def rolling_deploy(stack: str, image: str, health_timeout_s: int = 120) -> bool:
+    """Replace replicas one at a time. On failure, roll back and return False."""
+    raise NotImplementedError
+
+
+def kill_replica(stack: str, replica: str) -> None:
+    raise NotImplementedError
+
+
+def start_replica(stack: str, replica: str) -> None:
+    raise NotImplementedError
+
+
+def restart_all(stack: str) -> None:
+    raise NotImplementedError
+
+
+def wait_healthy(stack: str, timeout_s: float = 120) -> None:
+    raise NotImplementedError
+
+
+def snapshot(stack: str, name: str) -> Path:
+    """Stop the services, tar their named volumes, then start them again. Returns the tarball dir."""
+    raise NotImplementedError
+
+
+def restore(stack: str, name: str) -> None:
+    """Stop the services, restore volumes from snapshot `name`, then start services and replicas."""
+    raise NotImplementedError
+
+
+def endpoints(stack: str) -> dict:
+    """Parsed runs/<stack>/endpoints.json."""
+    raise NotImplementedError

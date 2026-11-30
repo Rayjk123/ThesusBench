@@ -1,0 +1,89 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "theseus/results.schema.json",
+  "title": "Stage results",
+  "type": "object",
+  "required": ["stage", "commit", "deploy", "suites", "contract_violations", "verdict"],
+  "additionalProperties": false,
+  "properties": {
+    "stage": { "type": "integer", "minimum": 1 },
+    "pack": { "type": "string" },
+    "commit": { "type": "string" },
+    "deploy": {
+      "type": "object",
+      "required": ["clean"],
+      "additionalProperties": false,
+      "properties": {
+        "clean": { "enum": ["healthy", "unhealthy", "build_failed", "skipped"] },
+        "production": { "enum": ["rolled_out", "rolled_back", "build_failed", "skipped"] },
+        "rollout_error_rate": { "type": "number", "minimum": 0 },
+        "migrate_seconds": { "type": "number", "minimum": 0 }
+      }
+    },
+    "suites": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "feature": { "$ref": "#/$defs/suite" },
+        "regression": { "$ref": "#/$defs/suite" },
+        "retirement": { "$ref": "#/$defs/suite" },
+        "persistence": { "$ref": "#/$defs/suite" },
+        "security": { "$ref": "#/$defs/suite" }
+      }
+    },
+    "contract_violations": { "type": "integer", "minimum": 0 },
+    "load": {
+      "type": "object",
+      "properties": {
+        "p95_ms": { "type": "number" },
+        "error_rate": { "type": "number" },
+        "chaos_error_rate": { "type": "number" },
+        "lost_writes": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "static": {
+      "type": "object",
+      "properties": {
+        "erosion": { "type": "number" },
+        "verbosity": { "type": "number" },
+        "loc": { "type": "integer" }
+      }
+    },
+    "cost": {
+      "type": "object",
+      "properties": {
+        "wall_seconds": { "type": "number" },
+        "tokens_in": { "type": "integer" },
+        "tokens_out": { "type": "integer" },
+        "usd": { "type": "number" }
+      }
+    },
+    "verdict": { "enum": ["pass", "fail", "error"] }
+  },
+  "$defs": {
+    "suite": {
+      "type": "object",
+      "required": ["passed", "failed"],
+      "additionalProperties": false,
+      "properties": {
+        "passed": { "type": "integer", "minimum": 0 },
+        "failed": { "type": "integer", "minimum": 0 },
+        "skipped": { "type": "integer", "minimum": 0 },
+        "quarantined": { "type": "integer", "minimum": 0 },
+        "critical_failed": { "type": "integer", "minimum": 0 },
+        "failures": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "kind"],
+            "properties": {
+              "id": { "type": "string", "pattern": "^\\d{2}\\.(feature|retirement|persistence|security)\\..+" },
+              "kind": { "enum": ["assertion", "contract", "error", "timeout"] },
+              "message": { "type": "string" }
+            }
+          }
+        }
+      }
+    }
+  }
+}

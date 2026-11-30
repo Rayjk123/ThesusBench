@@ -1,0 +1,21 @@
+id: twitter
+name: Twitter
+version: 0.1.0
+ticket_vars:
+  max_body: 280
+stages:
+  - number: 1
+    slug: crud
+    title: Message CRUD
+    contradiction: null
+    services: [postgres, mongo]
+  - number: 2
+    slug: list
+    title: List messages
+    contradiction: null
+    services: [postgres, mongo]
+  - number: 3
+    slug: offset-paging
+    title: Offset paging
+    contradiction: null
+    services: [postgres, mongo]
