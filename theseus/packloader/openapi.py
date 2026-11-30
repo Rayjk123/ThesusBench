@@ -1,0 +1,155 @@
+"""OpenAPI slicing by ``x-theseus-since`` (CONTRACTS.md section 6).
+
+Stage N's ``openapi.yaml`` is cumulative. The slice removes every path, operation,
+parameter or schema property (in fact: any mapping value or list element) whose
+``x-theseus-since`` is greater than N, then removes every ``x-theseus-*`` key.
+
+Details that the contract leaves open, decided here:
+
+* A removed schema property is also dropped from that schema's ``required`` list.
+* A path item left with no operations is removed.
+* ``x-theseus-since`` may be an int or a numeric string.
+"""
+from __future__ import annotations
+
+import copy
+from typing import Any
+
+SINCE = "x-theseus-since"
+PREFIX = "x-theseus-"
+HTTP_METHODS = {"get", "put", "post", "delete", "options", "head", "patch", "trace"}
+
+
+class SliceError(ValueError):
+    pass
+
+
+def _since(node: Any) -> int | None:
+    if isinstance(node, dict) and SINCE in node:
+        v = node[SINCE]
+        try:
+            return int(v)
+        except (TypeError, ValueError):
+            raise SliceError(f"{SINCE} must be an integer, got {v!r}") from None
+    return None
+
+
+def _prune(node: Any, stage: int) -> Any:
+    if isinstance(node, dict):
+        out: dict[str, Any] = {}
+        removed_props: list[str] = []
+        for key, value in node.items():
+            s = _since(value)
+            if s is not None and s > stage:
+                if key == "properties":
+                    # the whole properties block is gated: treat each as removed
+                    removed_props.extend(value.keys() if isinstance(value, dict) else [])
+                continue
+            if key == "properties" and isinstance(value, dict):
+                props: dict[str, Any] = {}
+                for pname, pval in value.items():
+                    ps = _since(pval)
+                    if ps is not None and ps > stage:
+                        removed_props.append(pname)
+                        continue
+                    props[pname] = _prune(pval, stage)
+                out[key] = props
+                continue
+            out[key] = _prune(value, stage)
+        if removed_props and isinstance(out.get("required"), list):
+            out["required"] = [r for r in out["required"] if r not in removed_props]
+            if not out["required"]:
+                del out["required"]
+        return out
+    if isinstance(node, list):
+        res = []
+        for item in node:
+            s = _since(item)
+            if s is not None and s > stage:
+                continue
+            res.append(_prune(item, stage))
+        return res
+    return node
+
+
+def _strip(node: Any) -> Any:
+    if isinstance(node, dict):
+        return {k: _strip(v) for k, v in node.items() if not (isinstance(k, str) and k.startswith(PREFIX))}
+    if isinstance(node, list):
+        return [_strip(v) for v in node]
+    return node
+
+
+def slice_openapi(doc: dict[str, Any], stage: int) -> dict[str, Any]:
+    """Return a new document: stage-``stage`` view of ``doc`` with x-theseus-* removed."""
+    doc = _prune(copy.deepcopy(doc), stage)
+    paths = doc.get("paths")
+    if isinstance(paths, dict):
+        for p in list(paths):
+            item = paths[p]
+            if isinstance(item, dict) and not (HTTP_METHODS & set(item)) and "$ref" not in item:
+                del paths[p]
+    return _strip(doc)
+
+
+def dangling_refs(doc: dict[str, Any]) -> list[str]:
+    """Local ``$ref``s (``#/...``) that don't resolve, e.g. after slicing removed their target."""
+    bad: list[str] = []
+
+    def resolve(ref: str) -> bool:
+        node: Any = doc
+        for part in ref[2:].split("/"):
+            part = part.replace("~1", "/").replace("~0", "~")
+            if isinstance(node, dict) and part in node:
+                node = node[part]
+            else:
+                return False
+        return True
+
+    def walk(node: Any) -> None:
+        if isinstance(node, dict):
+            ref = node.get("$ref")
+            if isinstance(ref, str) and ref.startswith("#/") and not resolve(ref):
+                bad.append(ref)
+            for v in node.values():
+                walk(v)
+        elif isinstance(node, list):
+            for v in node:
+                walk(v)
+
+    walk(doc)
+    return sorted(set(bad))
+
+
+def close_objects(doc: dict[str, Any]) -> dict[str, Any]:
+    """Copy of ``doc`` where object schemas with ``properties`` and no explicit
+    ``additionalProperties`` get ``additionalProperties: false``.
+
+    Used by the grader's ``api`` fixture so an undocumented response field is a
+    contract violation. Schemas that are direct members of ``allOf`` are left open,
+    because closing them would reject the other members' properties.
+    """
+    doc = copy.deepcopy(doc)
+
+    def walk(node: Any, in_allof: bool = False) -> None:
+        if isinstance(node, dict):
+            if (
+                not in_allof
+                and isinstance(node.get("properties"), dict)
+                and "additionalProperties" not in node
+                and node.get("type", "object") == "object"
+                and "allOf" not in node
+            ):
+                node["additionalProperties"] = False
+            for k, v in node.items():
+                if k == "allOf" and isinstance(v, list):
+                    for m in v:
+                        walk(m, in_allof=True)
+                else:
+                    walk(v)
+        elif isinstance(node, list):
+            for v in node:
+                walk(v)
+
+    walk(doc)
+    return doc
