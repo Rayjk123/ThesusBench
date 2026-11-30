@@ -8,10 +8,7 @@ import pytest
 
 from theseus.grader import results as res
 
-ROOT = Path(__file__).resolve().parents[2]
-SAMPLEPACK = Path(__file__).parent / "fixtures" / "samplepack"
-GOLDEN = Path(__file__).parent / "golden"
-FAKE_ADAPTER = "tests.grader.fakeapp.adapter:FakeEnvAdapter"
+from grader_paths import FAKE_ADAPTER, ROOT, SAMPLEPACK
 
 
 @pytest.fixture(scope="session")
