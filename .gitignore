@@ -6,3 +6,4 @@ results/
 .pytest_cache/
 .ruff_cache/
 *.egg-info/
+.env
