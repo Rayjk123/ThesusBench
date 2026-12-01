@@ -1,5 +1,6 @@
 """Stage 2 security: injection and overflow in the limit parameter."""
 import pytest
+
 from theseus.grader.lib.leaks import assert_no_leak
 
 pytestmark = [pytest.mark.stage(2), pytest.mark.suite("security")]

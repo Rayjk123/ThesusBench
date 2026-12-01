@@ -214,4 +214,4 @@ def test_no_framework_banner_headers(replica, unique, name):
         if server is not None:
             assert not re.search(
                 r"(uvicorn|gunicorn|hypercorn|starlette|fastapi|werkzeug|flask|django|express|node|"
-                r"python|koa|fastify|hono|nest|\d+\.\d+)", server, re.I), server
+                r"python|koa|fastify|hono|nest|\d+\.\d+)", server, re.IGNORECASE), server
