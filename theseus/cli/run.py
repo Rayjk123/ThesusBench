@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 import re
+import signal
 import time
 from pathlib import Path
 
@@ -36,8 +37,8 @@ def resolve_pack(pack: str) -> Path:
 @app.callback(invoke_without_command=True)
 def command(
     pack: str = typer.Argument(..., help="pack name under packs/ or a pack directory"),
-    stages: str = typer.Option(..., "--stages", help="e.g. 1-3"),
-    agent: str = typer.Option(..., "--agent", help="profile name, reference or external"),
+    stages: str = typer.Option(None, "--stages", help="e.g. 1-3 (required unless --resume)"),
+    agent: str = typer.Option(None, "--agent", help="profile name, reference or external (required unless --resume)"),
     from_stage: int = typer.Option(None, "--from", help="forked start: begin at stage N from reference/N-1"),
     keep_going: bool = typer.Option(False, "--keep-going", help="don't stop at the first failed stage"),
     unsandboxed: bool = typer.Option(False, "--unsandboxed", help="host mode (results are unofficial)"),
@@ -52,12 +53,26 @@ def command(
     build_reference: bool = typer.Option(False, "--build-reference",
                                          help="forked start: run the reference first if its checkpoint is missing"),
     keep_production: bool = typer.Option(False, "--keep-production", help="leave production up at the end"),
+    resume: bool = typer.Option(False, "--resume",
+                                help="continue the unfinished run --run-id from its last recorded stage"),
 ) -> None:
     """Run a pack's stages with an agent through the full lifecycle and write the report."""
     from theseus.agents.api import Budget
     from theseus.orchestrator.lifecycle import Orchestrator, RunConfig
 
+    # SIGTERM (e.g. `kill`, a CI timeout) unwinds like Ctrl-C, so the run's stacks come down.
+    signal.signal(signal.SIGTERM, _on_sigterm)
     pack_dir = resolve_pack(pack)
+    if resume:
+        from theseus.env.stack import runs_dir
+
+        if not run_id:
+            raise typer.BadParameter("--resume needs --run-id")
+        rdir = runs_dir() / run_id
+        meta = Orchestrator.resume(rdir, log=lambda m: typer.echo(m, err=True))
+        _exit(rid=run_id, meta=meta, report=rdir / "report.html")
+    if not stages or not agent:
+        raise typer.BadParameter("--stages and --agent are required (unless --resume)")
     st = parse_stages(stages)
     if from_stage and st[0] != from_stage:
         raise typer.BadParameter(f"--from {from_stage} must be the first of --stages ({st[0]})")
@@ -71,5 +86,13 @@ def command(
                     model=model)
     o = Orchestrator(cfg, log=lambda m: typer.echo(m, err=True))
     meta = o.run()
-    typer.echo(f"run {rid}: horizon={meta['horizon']} verdicts={meta['verdicts']} -> {o.dir / 'report.html'}")
+    _exit(rid=rid, meta=meta, report=o.dir / "report.html")
+
+
+def _on_sigterm(*_) -> None:
+    raise KeyboardInterrupt("SIGTERM")
+
+
+def _exit(rid: str, meta: dict, report: Path) -> None:
+    typer.echo(f"run {rid}: horizon={meta['horizon']} verdicts={meta['verdicts']} -> {report}")
     raise typer.Exit(0 if all(v == "pass" for v in meta["verdicts"].values()) and meta["verdicts"] else 1)
