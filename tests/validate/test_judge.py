@@ -1,0 +1,95 @@
+"""validate-pack's pure checks (no Docker)."""
+from theseus.validate import judge
+from theseus.validate.report import text
+from theseus.validate.runner import _flake_report, _judge_mutant, summarize
+from theseus.packloader import load_pack
+from pathlib import Path
+
+PACK = Path(__file__).resolve().parents[2] / "packs" / "twitter"
+
+
+def t(i, outcome="passed", suite="feature"):
+    return {"id": i, "outcome": outcome, "suite": suite}
+
+
+def test_caught_by_named_test():
+    c = judge.classify_mutant(["01.security.sqli_body[*]"], [
+        t("01.security.sqli_body[a]", "failed"), t("01.security.sqli_body[b]"), t("01.feature.x")])
+    assert c["verdict"] == "pass"
+    assert c["caught_by_tests"] == ["01.security.sqli_body[a]"]
+    assert c["expected_but_passed"] == ["01.security.sqli_body[b]"]
+    assert c["caught_elsewhere"] == [] and c["unmatched_globs"] == []
+
+
+def test_brackets_are_literal():
+    c = judge.classify_mutant(["01.x[a]"], [t("01.x[a]", "failed"), t("01.xa", "failed")])
+    assert c["caught_by_tests"] == ["01.x[a]"] and c["caught_elsewhere"] == ["01.xa"]
+
+
+def test_caught_elsewhere_only_is_a_warning():
+    c = judge.classify_mutant(["01.feature.a"], [t("01.feature.a"), t("01.feature.b", "failed")])
+    assert c["verdict"] == "warn" and c["caught_elsewhere"] == ["01.feature.b"]
+    assert any("caught elsewhere" in w for w in c["warnings"])
+
+
+def test_not_caught_and_unmatched_glob():
+    c = judge.classify_mutant(["01.feature.gone"], [t("01.feature.a")])
+    assert c["verdict"] == "fail" and c["unmatched_globs"] == ["01.feature.gone"]
+
+
+def test_caught_by_step():
+    assert judge.classify_mutant([], [t("02.feature.a")], "load", True)["verdict"] == "pass"
+    assert judge.classify_mutant([], [t("02.feature.a")], "load", False)["verdict"] == "fail"
+    assert judge.classify_mutant([], [t("02.feature.a", "failed")], "rollout", False)["verdict"] == "warn"
+
+
+def _load(p95=2.0, err=0.0, chaos=None, met=True):
+    checks = [{"name": "p95_ms", "value": p95, "limit": 50.0, "headroom": round((50 - p95) / 50, 4)},
+              {"name": "error_rate", "value": err, "limit": 0.001, "headroom": round((0.001 - err) / 0.001, 4)}]
+    return {"load": {"p95_ms": p95, "error_rate": err, "lost_writes": 0}, "thresholds_met": met,
+            "extra": {"checks": checks, "foreign_ids": 0}}
+
+
+def test_load_headroom():
+    assert judge.load_checks(_load())[0] == []
+    probs, s = judge.load_checks(_load(p95=40.0))
+    assert probs and "headroom 20%" in probs[0] and s["min_headroom"] == 0.2
+    assert judge.load_checks(None)[0] == ["no load result"]
+
+
+def _doc(failed=0):
+    s = {"passed": 10, "failed": failed, "critical_failed": 0,
+         "failures": [{"id": "01.feature.a", "kind": "assertion"}] * failed}
+    return {"deploy": {"clean": "healthy", "production": "rolled_out"}, "verdict": "pass" if not failed else "fail",
+            "suites": {k: dict(s) for k in ("feature", "regression", "security", "persistence")}}
+
+
+def test_reference_checks():
+    steps = {"steps": [{"step": 1, "name": "present", "status": "ok"}], "grader_errors": []}
+    r = judge.reference_checks(_doc(), steps, True, _load(), {"ok": True, "errors": 0, "requests": 100,
+                                                               "traffic": "background"})
+    assert r["ok"], r
+    r = judge.reference_checks(_doc(1), steps, True, _load(), None)
+    assert not r["ok"] and any("feature: 1 failed" in p for p in r["problems"])
+    steps["steps"].append({"step": 10, "name": "load", "status": "skipped", "message": "--no-load"})
+    assert not judge.reference_checks(_doc(), steps, True, _load(), None)["ok"]
+
+
+def test_flakes():
+    runs = [{"a": "passed", "b": "passed"}, {"a": "failed", "b": "passed"}, {"b": "passed"}]
+    assert judge.flakes(runs) == [{"id": "a", "outcomes": ["passed", "failed", "missing"]}]
+    rep = _flake_report({1: [{"run": i + 1, "outcomes": r} for i, r in enumerate(runs)]}, 3)
+    assert rep["flaky"][0]["stage"] == 1 and rep["per_stage"]["01"]["runs"] == 3
+
+
+def test_report_roundtrip():
+    m = next(m for m in load_pack(PACK).mutants() if m.name == "trims_body")
+    res = {"name": m.name, "base": m.base, "expect_failing": list(m.expect_failing), "expected_catcher": "tests",
+           "tests": [t("01.feature.whitespace_preserved", "failed")]}
+    rep = {"pack": "twitter", "stages": [1], "run_id": "vp-x", "reference": [], "errors": [],
+           "mutants": [_judge_mutant(m, res, None)], "flake": None}
+    summarize(rep)
+    assert rep["ok"] and "trims_body" in text(rep)
+    rep["mutants"].append(_judge_mutant(m, None, None))
+    summarize(rep)
+    assert not rep["ok"]
