@@ -1,0 +1,74 @@
+"""``theseus run <pack> --stages 1-3 --agent <name> [--from N] [--keep-going] [--unsandboxed] [--run-id ID]``"""
+from __future__ import annotations
+
+import os
+import re
+import time
+from pathlib import Path
+
+import typer
+
+app = typer.Typer(no_args_is_help=True, add_completion=False)
+
+
+def parse_stages(spec: str) -> list[int]:
+    out: list[int] = []
+    for part in spec.split(","):
+        m = re.fullmatch(r"\s*(\d+)\s*(?:-\s*(\d+)\s*)?", part)
+        if not m:
+            raise typer.BadParameter(f"bad --stages {spec!r} (use e.g. 1-3 or 1,2,3)")
+        a, b = int(m.group(1)), int(m.group(2) or m.group(1))
+        out += list(range(a, b + 1))
+    return sorted(set(out))
+
+
+def resolve_pack(pack: str) -> Path:
+    p = Path(pack)
+    if (p / "pack.yaml").exists():
+        return p
+    root = Path(__file__).resolve().parents[2] / "packs" / pack
+    if (root / "pack.yaml").exists():
+        return root
+    raise typer.BadParameter(f"no pack {pack!r} (a directory with pack.yaml, or a name under packs/)")
+
+
+@app.callback(invoke_without_command=True)
+def command(
+    pack: str = typer.Argument(..., help="pack name under packs/ or a pack directory"),
+    stages: str = typer.Option(..., "--stages", help="e.g. 1-3"),
+    agent: str = typer.Option(..., "--agent", help="profile name, reference or external"),
+    from_stage: int = typer.Option(None, "--from", help="forked start: begin at stage N from reference/N-1"),
+    keep_going: bool = typer.Option(False, "--keep-going", help="don't stop at the first failed stage"),
+    unsandboxed: bool = typer.Option(False, "--unsandboxed", help="host mode (results are unofficial)"),
+    run_id: str = typer.Option(None, "--run-id", help="default rn-<pack>-<timestamp>"),
+    model: str = typer.Option(None, "--model", help="override the profile's model"),
+    seed: int = typer.Option(0, "--seed", help="run seed (ledger RNG)"),
+    no_seed: bool = typer.Option(False, "--no-seed", help="skip step 9 (seeding)"),
+    no_load: bool = typer.Option(False, "--no-load", help="skip step 10 (load and chaos)"),
+    minutes: float = typer.Option(30, "--minutes", help="agent wall-time budget per stage"),
+    usd: float = typer.Option(10.0, "--usd", help="agent dollar budget per stage (0 = none)"),
+    tokens: int = typer.Option(0, "--tokens", help="agent token budget per stage (0 = none)"),
+    build_reference: bool = typer.Option(False, "--build-reference",
+                                         help="forked start: run the reference first if its checkpoint is missing"),
+    keep_production: bool = typer.Option(False, "--keep-production", help="leave production up at the end"),
+) -> None:
+    """Run a pack's stages with an agent through the full lifecycle and write the report."""
+    from theseus.agents.api import Budget
+    from theseus.orchestrator.lifecycle import Orchestrator, RunConfig
+
+    pack_dir = resolve_pack(pack)
+    st = parse_stages(stages)
+    if from_stage and st[0] != from_stage:
+        raise typer.BadParameter(f"--from {from_stage} must be the first of --stages ({st[0]})")
+    if model:
+        os.environ["THESEUS_AGENT_MODEL"] = model
+    rid = run_id or f"rn-{pack_dir.name}-{time.strftime('%m%d-%H%M%S')}"
+    cfg = RunConfig(pack=pack_dir, stages=st, agent=agent, run_id=rid, keep_going=keep_going,
+                    unsandboxed=unsandboxed, seed=seed, no_seed=no_seed, no_load=no_load,
+                    budget=Budget(wall_seconds=minutes * 60, usd=usd or None, tokens=tokens or None),
+                    from_stage=from_stage, build_reference=build_reference, keep_production=keep_production,
+                    model=model)
+    o = Orchestrator(cfg, log=lambda m: typer.echo(m, err=True))
+    meta = o.run()
+    typer.echo(f"run {rid}: horizon={meta['horizon']} verdicts={meta['verdicts']} -> {o.dir / 'report.html'}")
+    raise typer.Exit(0 if all(v == "pass" for v in meta["verdicts"].values()) and meta["verdicts"] else 1)

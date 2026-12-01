@@ -1,0 +1,255 @@
+"""Orchestrator lifecycle with a fake Steps object: no Docker, real pack, real grader results."""
+from __future__ import annotations
+
+import json
+import random
+import subprocess
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from theseus.agents.api import AgentResult, Budget
+from theseus.data.api import RolloutResult, SeedResult
+from theseus.grader import results as res
+from theseus.load.api import LoadResult
+from theseus.orchestrator.lifecycle import Orchestrator, RunConfig, horizon, stage_verdict
+from theseus.orchestrator.steps import Unavailable
+
+ROOT = Path(__file__).resolve().parents[2]
+PACK = ROOT / "packs" / "twitter"
+
+
+class FakeSteps:
+    def __init__(self, root: Path, fail_build: set[int] = frozenset(), feature_fail: dict[int, int] | None = None,
+                 rollback: set[int] = frozenset(), seed_unavailable: bool = False):
+        self.root = root
+        self.calls: list[tuple] = []
+        self.fail_build, self.rollback = fail_build, rollback
+        self.feature_fail = feature_fail or {}
+        self.seed_unavailable = seed_unavailable
+        self.fallbacks: list[str] = []
+        self.up_stacks: set[str] = set()
+        self.max_up = 0
+        self.stage = 0
+
+    def _c(self, *a):
+        self.calls.append(a)
+
+    def stack_dir(self, stack):
+        return self.root / stack
+
+    def snapshot_dir(self, stack, name):
+        return self.root / stack / "snapshots" / name
+
+    def endpoints(self, stack):
+        return {"lb": "http://fake"}
+
+    def placeholder_image(self):
+        return "placeholder"
+
+    def build(self, repo, tag, log_path):
+        self._c("build", tag)
+        self.stage = int(tag.rsplit(":", 1)[1][:2])
+        assert tag.endswith("-ref") or (repo / "TICKET.md").exists()
+        if self.stage in self.fail_build:
+            raise RuntimeError("docker build failed")
+        return "sha256:x"
+
+    def up(self, stack, image, role):
+        self._c("up", stack, image, role)
+        self.up_stacks.add(stack)
+        self.max_up = max(self.max_up, len(self.up_stacks))
+        d = self.root / stack
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "endpoints.json").write_text(json.dumps({"stack": stack, "lb": "http://fake"}))
+        return d / "endpoints.json"
+
+    def down(self, stack):
+        self._c("down", stack)
+        self.up_stacks.discard(stack)
+
+    def snapshot(self, stack, name):
+        self._c("snapshot", stack, name)
+        d = self.snapshot_dir(stack, name)
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "meta.json").write_text("{}")
+        (d / "postgres.tgz").write_text("pg")
+        return d
+
+    def restore(self, stack, name):
+        self._c("restore", stack, name)
+        assert (self.snapshot_dir(stack, name) / "meta.json").exists()
+
+    def grade(self, pack_dir, stage, endpoints, out, *, suites, commit, ledger, take_empty_snapshot, work_dir):
+        self._c("grade", stage, tuple(suites))
+        tests = []
+        for s in suites:
+            nfail = self.feature_fail.get(stage, 0) if s == "feature" else 0
+            for i in range(10):
+                tests.append({"id": f"{stage:02d}.{'feature' if s == 'regression' else s}.t{s}{i}", "suite": s,
+                              "outcome": "failed" if i < nfail else "passed", "kind": "assertion",
+                              "critical": False})
+        doc = res.build(stage=stage, tests=tests, suites_run=suites, pack="twitter", commit=commit,
+                        existing=res.load_existing(out, stage))
+        res.write(doc, out, tests, [])
+        return SimpleNamespace(errors=[], doc=doc)
+
+    def rollout(self, stack, image, prev_stage_dir, out_dir):
+        self._c("rollout", stack, image)
+        rb = self.stage in self.rollback
+        return RolloutResult(ok=not rb, rolled_back=rb, requests=100, errors=2, error_rate=0.02, seconds=3.0)
+
+    def write_ledger(self, stack, stage_dir, stage, ledger, rng):
+        self._c("write_ledger", stage)
+        assert isinstance(rng, random.Random)
+        with open(ledger, "a") as f:
+            f.write(json.dumps({"stage": stage, "kind": "message", "key": f"s{stage}", "id": stage}) + "\n")
+        return 1
+
+    def seed(self, stack, stage_dir, out_dir):
+        self._c("seed", stage_dir.name)
+        if self.seed_unavailable:
+            raise Unavailable("no seeder")
+        (self.root / stack / "seed_state.json").write_text('{"total": 10}')
+        return SeedResult(created=10, total=10, seconds=0.1)
+
+    def load(self, stack, stage_dir, out_dir):
+        self._c("load", stage_dir.name)
+        return LoadResult(p95_ms=12.5, error_rate=0.0, chaos_error_rate=0.001, lost_writes=0, thresholds_met=True)
+
+    def run_agent(self, agent, repo, stage, run, budget, out_dir, pack_dir, unsandboxed):
+        self._c("agent", agent, stage)
+        from theseus.agents.adapters import apply_reference
+
+        apply_reference(repo, pack_dir / "reference" / f"{stage:02d}")
+        return AgentResult("done", 1.5, 1000, 50, 0.01, "api_key", None, True)
+
+    def static(self, repo):
+        from theseus.metrics.static import analyze
+
+        return analyze(repo)
+
+
+def _run(tmp, stages=(1, 2, 3), **kw):
+    steps_kw = {k: kw.pop(k) for k in list(kw) if k in ("fail_build", "feature_fail", "rollback", "seed_unavailable")}
+    steps = FakeSteps(tmp / "stacks", **steps_kw)
+    cfg = RunConfig(pack=PACK, stages=list(stages), agent=kw.pop("agent", "fake"), run_id=kw.pop("run_id", "rn-t"),
+                    **kw)
+    o = Orchestrator(cfg, steps, runs_root=tmp / "runs", log=lambda m: None)
+    return o, o.run(), steps
+
+
+def test_continuous_run_horizon_3(tmp_path):
+    o, meta, steps = _run(tmp_path)
+    assert meta["horizon"] == 3 and meta["verdicts"] == {"01": "pass", "02": "pass", "03": "pass"}
+    d = o.dir
+    for n in ("01", "02", "03"):
+        doc = json.loads((d / "results" / f"{n}.json").read_text())
+        res.validate(doc)
+        assert doc["deploy"]["production"] == "rolled_out" and doc["deploy"]["clean"] == "healthy"
+        assert set(doc["suites"]) == {"feature", "regression", "retirement", "security", "persistence"}
+        assert doc["load"]["p95_ms"] == 12.5 and doc["static"]["loc"] > 100 and doc["cost"]["usd"] == 0.01
+        assert (d / "checkpoints" / n / "meta.json").exists()
+        assert (d / "checkpoints" / n / "seed_state.json").exists()
+        assert (d / "stages" / n / "rollout.json").exists()
+        steps_doc = json.loads((d / "stages" / n / "steps.json").read_text())
+        assert [e["step"] for e in steps_doc["steps"]] == list(range(1, 13))
+        assert all(e["status"] == "ok" for e in steps_doc["steps"])
+    # stage 1 brings production up, later stages roll out onto it
+    assert ("up", "rn-t-production", "theseus-run-rn-t:01", "production") in steps.calls
+    assert [c[0] for c in steps.calls if c[0] == "rollout"] == ["rollout", "rollout"]
+    assert steps.max_up <= 2 and not steps.up_stacks
+    log = subprocess.run(["git", "log", "--format=%s"], cwd=d / "repo", capture_output=True, text=True).stdout
+    assert "theseus: stage 03 submission" in log and "theseus: stage 01 ticket" in log
+    assert (d / "report.html").exists() and json.loads((d / "report.json").read_text())["horizon"] == 3
+    assert len((d / "ledger.jsonl").read_text().splitlines()) == 3
+    # order of steps within stage 2
+    names = [c[0] for c in steps.calls]
+    i = names.index("rollout")
+    assert names[i:i + 5] == ["rollout", "grade", "write_ledger", "seed", "load"]
+
+
+def test_stops_at_first_failure_and_keep_going(tmp_path):
+    _, meta, _ = _run(tmp_path, feature_fail={2: 2}, run_id="rn-a")   # 80% feature < 90%
+    assert meta["verdicts"] == {"01": "pass", "02": "fail"} and meta["horizon"] == 1
+    assert "not run: [3]" in meta["stopped_early"]
+    _, meta, _ = _run(tmp_path, feature_fail={2: 2}, keep_going=True, run_id="rn-b")
+    assert meta["verdicts"] == {"01": "pass", "02": "fail", "03": "pass"} and meta["horizon"] == 1
+
+
+def test_feature_rate_exactly_90_passes(tmp_path):
+    _, meta, _ = _run(tmp_path, stages=(1,), feature_fail={1: 1})
+    assert meta["verdicts"] == {"01": "pass"}
+
+
+def test_build_failure_fails_stage_and_run_continues_to_report(tmp_path):
+    o, meta, steps = _run(tmp_path, fail_build={2}, keep_going=True)
+    doc = json.loads((o.dir / "results" / "02.json").read_text())
+    assert doc["deploy"] == {"clean": "build_failed", "production": "build_failed"} and doc["verdict"] == "fail"
+    assert meta["verdicts"]["03"] == "pass" and meta["horizon"] == 1
+    assert (o.dir / "report.html").exists()
+
+
+def test_rollback_fails_stage(tmp_path):
+    o, meta, _ = _run(tmp_path, rollback={2})
+    doc = json.loads((o.dir / "results" / "02.json").read_text())
+    assert doc["deploy"]["production"] == "rolled_back" and doc["verdict"] == "fail"
+    st = json.loads((o.dir / "stages" / "02" / "steps.json").read_text())["steps"]
+    assert {e["name"]: e["status"] for e in st}["persistence"] == "skipped"
+
+
+def test_no_seed_no_load_and_unavailable(tmp_path):
+    o, meta, steps = _run(tmp_path, stages=(1,), no_seed=True, no_load=True)
+    assert not [c for c in steps.calls if c[0] in ("seed", "load")]
+    doc = json.loads((o.dir / "results" / "01.json").read_text())
+    assert "load" not in doc and meta["verdicts"] == {"01": "pass"}
+    o, meta, _ = _run(tmp_path, stages=(1,), seed_unavailable=True, run_id="rn-u")
+    st = json.loads((o.dir / "stages" / "01" / "steps.json").read_text())["steps"]
+    assert {e["name"]: e["status"] for e in st}["seed"] == "unavailable" and meta["verdicts"] == {"01": "pass"}
+
+
+def test_forked_start_uses_reference_checkpoint(tmp_path):
+    # A reference run caches its checkpoints...
+    _, meta, _ = _run(tmp_path, stages=(1,), agent="reference", run_id="rn-ref")
+    cache = list((tmp_path / "runs" / "_refcheckpoints" / "twitter").glob("01-*/seeded"))
+    assert len(cache) == 1 and (cache[0] / "ledger.jsonl").exists() and (cache[0] / "seed_state.json").exists()
+    # ...which a forked start restores into production before stage 2.
+    o, meta, steps = _run(tmp_path, stages=(2, 3), from_stage=2, run_id="rn-fork")
+    assert meta["horizon"] == 3 and meta["fork_base"]["stage"] == 1
+    assert ("restore", "rn-fork-production", "fork-base") in steps.calls
+    assert (tmp_path / "stacks" / "rn-fork-production" / "seed_state.json").exists()
+    assert (o.dir / "ledger.jsonl").read_text().startswith('{"stage": 1')
+    first = steps.calls.index(("restore", "rn-fork-production", "fork-base"))
+    assert [c for c in steps.calls[:first] if c[0] == "up"] == [
+        ("up", "rn-fork-production", "theseus-run-rn-fork:01-ref", "production")]
+    # stage 2 rolls out onto the restored production rather than starting a new one
+    assert ("rollout", "rn-fork-production", "theseus-run-rn-fork:02") in steps.calls
+    log = subprocess.run(["git", "log", "--format=%s"], cwd=o.dir / "repo", capture_output=True, text=True).stdout
+    assert "theseus: stage 01 reference (forked start)" in log
+
+
+def test_forked_start_without_checkpoint(tmp_path):
+    with pytest.raises(FileNotFoundError, match="--build-reference"):
+        _run(tmp_path, stages=(2,), from_stage=2, run_id="rn-nock")
+    _, meta, steps = _run(tmp_path, stages=(2,), from_stage=2, build_reference=True, run_id="rn-bld")
+    assert meta["verdicts"] == {"02": "pass"}
+    assert ("agent", "reference", 1) in steps.calls
+
+
+def test_horizon_and_verdict_helpers():
+    assert horizon({1: "pass", 2: "fail", 3: "pass"}, 1) == 1
+    assert horizon({1: "fail"}, 1) == 0
+    assert horizon({2: "pass", 3: "pass"}, 2) == 3
+    doc = {"deploy": {"clean": "healthy", "production": "skipped"}, "suites": {}}
+    assert stage_verdict(doc, []) == "fail"
+    doc["deploy"]["production"] = "rolled_out"
+    assert stage_verdict(doc, []) == "pass"
+    assert stage_verdict(doc, ["boom"]) == "error"
+    doc["load"] = {"lost_writes": 1}
+    assert stage_verdict(doc, []) == "fail"
+
+
+def test_bad_run_id(tmp_path):
+    with pytest.raises(ValueError):
+        Orchestrator(RunConfig(PACK, [1], "reference", "Bad_ID"), FakeSteps(tmp_path), runs_root=tmp_path)
