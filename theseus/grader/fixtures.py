@@ -173,8 +173,10 @@ def theseus_http(request):
 # -- public fixtures -----------------------------------------------------
 
 @pytest.fixture
-def api(request, theseus_endpoints, theseus_validator, theseus_http) -> ValidatingClient:
-    return ValidatingClient(theseus_endpoints["lb"], theseus_validator, theseus_http)
+def api(request, theseus_endpoints, theseus_validator, theseus_http):
+    c = ValidatingClient(theseus_endpoints["lb"], theseus_validator, theseus_http)
+    yield c
+    c.close_thread_clients()  # the shared session client stays open
 
 
 @pytest.fixture

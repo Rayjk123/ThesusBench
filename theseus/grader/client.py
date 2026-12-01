@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from typing import Any
 
+import threading
+
 import httpx
 from openapi_core import OpenAPI
 from openapi_core.datatypes import RequestParameters
@@ -91,10 +93,27 @@ class ValidatingClient:
         self._validator = validator
         self._http = http or httpx.Client(timeout=DEFAULT_TIMEOUT)
         self.last_response: httpx.Response | None = None
+        # httpx.Client isn't safe to share across threads: tests that fan out requests
+        # from a thread pool got "Bad file descriptor" from a pooled connection. The
+        # creating thread uses the shared client; every other thread gets its own.
+        self._owner = threading.get_ident()
+        self._local = threading.local()
+        self._extra: list[httpx.Client] = []
+        self._extra_lock = threading.Lock()
+
+    def _client(self) -> httpx.Client:
+        if threading.get_ident() == self._owner:
+            return self._http
+        c = getattr(self._local, "client", None)
+        if c is None:
+            c = self._local.client = httpx.Client(timeout=DEFAULT_TIMEOUT)
+            with self._extra_lock:
+                self._extra.append(c)
+        return c
 
     def request(self, method: str, path: str, *, expect_status: int | None = None, **kwargs: Any) -> httpx.Response:
         url = path if path.startswith(("http://", "https://")) else self.base_url + (path if path.startswith("/") else "/" + path)
-        resp = self._http.request(method.upper(), url, **kwargs)
+        resp = self._client().request(method.upper(), url, **kwargs)
         self.last_response = resp
         if self._validator is not None:
             self._validator.check(resp, expect_status)
@@ -128,6 +147,13 @@ class ValidatingClient:
 
     def close(self) -> None:
         self._http.close()
+        self.close_thread_clients()
+
+    def close_thread_clients(self) -> None:
+        with self._extra_lock:
+            extra, self._extra = self._extra, []
+        for c in extra:
+            c.close()
 
 
 def raw_client(base_url: str) -> httpx.Client:
