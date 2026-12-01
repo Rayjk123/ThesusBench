@@ -65,8 +65,13 @@ def percentile(values: list[float], q: float) -> float | None:
     return float(v[lo] + (v[hi] - v[lo]) * (pos - lo))
 
 
-def window_stats(records: list[dict], p95_of: list[str] | None = None) -> dict:
+def window_stats(records: list[dict], p95_of: list[str] | None = None, expected: float | None = None,
+                 tolerance: float = 0.0) -> dict:
+    """Stats for one window. `expected` is rate x window length: constant-arrival-rate starts
+    exactly that many requests unless k6 ran out of VUs because the app is too slow (dropped
+    iterations). The shortfall beyond `tolerance` counts as errors ("missing")."""
     n = len(records)
+    missing = 0 if expected is None else max(0, int(round(expected - n - tolerance)))
     errors = sum(1 for r in records if not r.get("ok"))
     scoped = [r for r in records if p95_of is None or r["n"] in p95_of]
     by_name: dict[str, dict] = {}
@@ -74,10 +79,12 @@ def window_stats(records: list[dict], p95_of: list[str] | None = None) -> dict:
         rs = [r for r in records if r["n"] == name]
         by_name[name] = {"requests": len(rs), "errors": sum(1 for r in rs if not r.get("ok")),
                          "p95_ms": _round(percentile([r["d"] for r in rs], 95))}
+    total = n + missing
     return {
         "requests": n,
-        "errors": errors,
-        "error_rate": (errors / n) if n else 0.0,
+        "errors": errors + missing,
+        "missing": missing,
+        "error_rate": ((errors + missing) / total) if total else 0.0,
         "p95_ms": _round(percentile([r["d"] for r in scoped], 95)),
         "p95_all_ms": _round(percentile([r["d"] for r in records], 95)),
         "p50_ms": _round(percentile([r["d"] for r in scoped], 50)),
@@ -215,3 +222,19 @@ def foreign_ids(raw: Raw) -> list:
         if r.get("n") in ("get", "patch", "delete") and r.get("id") is not None and _key(r["id"]) not in created:
             out.append(r["id"])
     return out
+
+
+def covered_s(start: float, end: float, intervals: list[tuple[float, float]]) -> float:
+    """Length of [start, end) covered by the union of intervals."""
+    pts = sorted((max(a, start), min(b, end)) for a, b in intervals if b > start and a < end)
+    total, cur_a, cur_b = 0.0, None, None
+    for a, b in pts:
+        if cur_b is None or a > cur_b:
+            if cur_b is not None:
+                total += cur_b - cur_a
+            cur_a, cur_b = a, b
+        else:
+            cur_b = max(cur_b, b)
+    if cur_b is not None:
+        total += cur_b - cur_a
+    return total

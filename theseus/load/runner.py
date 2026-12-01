@@ -51,8 +51,11 @@ def k6_env(spec: LoadSpec, rate_scale: float = 1.0, duration_s: float | None = N
 def analyse(raw: W.Raw, spec: LoadSpec, chaos_events: list[dict], chaos_on: bool) -> dict:
     intervals = W.chaos_intervals(chaos_events) if chaos_on else []
     steady_r, chaos_r, warm_r = W.split(raw, spec.warmup_s, intervals, end_s=spec.duration_s)
-    steady = W.window_stats(steady_r, spec.p95_of)
-    chaos = W.window_stats(chaos_r, spec.p95_of) if intervals else None
+    chaos_len = W.covered_s(spec.warmup_s, spec.duration_s, intervals)
+    steady_len = spec.duration_s - spec.warmup_s - chaos_len
+    tol = spec.rate * 1.0          # one second of requests: window-edge jitter
+    steady = W.window_stats(steady_r, spec.p95_of, expected=spec.rate * steady_len, tolerance=tol)
+    chaos = W.window_stats(chaos_r, spec.p95_of, expected=spec.rate * chaos_len, tolerance=tol) if intervals else None
     checks = W.evaluate(steady, chaos, spec.p95_ms, spec.error_rate,
                         spec.chaos_error_rate if chaos is not None else None)
     return {

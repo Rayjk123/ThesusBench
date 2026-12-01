@@ -153,7 +153,7 @@ def _fake_attempt(results):
     def attempt(stack, spec, out, chaos_on):
         calls.append(out.name)
         p95 = results[len(calls) - 1]
-        raw = raw_from([rec(1_000_000 + 20_000 + i, d=p95) for i in range(100)])
+        raw = raw_from([rec(1_000_000 + 15_000 + i * 5, d=p95) for i in range(200 * 105)])   # 200 rps after warmup
         a = analyse(raw, spec, [], chaos_on)
         a["lost_writes"] = {"checked": 100, "lost": len(calls) - 1}
         return a
@@ -188,20 +188,20 @@ def test_analyse_with_chaos_window():
     spec = find_spec(STAGES / "01-crud")
     t0 = 1_000_000
     recs = []
-    for ms in range(0, 120_000, 10):             # 100 rps
+    for ms in range(0, 120_000, 5):              # 200 rps, the spec's rate
         off = ms / 1000
         bad = 60 <= off < 61                      # one second of 502s right after the kill
         recs.append(rec(t0 + ms, d=8.0, ok=0 if bad else 1, s=502 if bad else 200))
     events = [{"kill_s": 60.0, "start_s": 80.0, "healthy_s": 82.0}]
     a = analyse(raw_from(recs, t0), spec, events, chaos_on=True)
     assert a["windows"]["steady"]["errors"] == 0
-    assert a["windows"]["chaos"]["errors"] == 100
-    assert a["windows"]["chaos"]["error_rate"] == pytest.approx(100 / 2400)
+    assert a["windows"]["chaos"]["errors"] == 200 and a["windows"]["chaos"]["missing"] == 0
+    assert a["windows"]["chaos"]["error_rate"] == pytest.approx(200 / 4800)
     names = {c["name"]: c for c in a["checks"]}
     assert names["p95_ms"]["met"] and names["error_rate"]["met"]
     assert not names["chaos_error_rate"]["met"]
     off = analyse(raw_from(recs, t0), spec, events, chaos_on=False)
-    assert off["windows"]["chaos"] is None and off["windows"]["steady"]["errors"] == 100
+    assert off["windows"]["chaos"] is None and off["windows"]["steady"]["errors"] == 200
 
 
 def test_docker_kill_offsets_match_events_in_k6_clock():
@@ -229,3 +229,16 @@ def test_scripts_only_touch_ids_they_created():
         for f in (STAGES / stage / "load").glob("*.js"):
             src = f.read_text()
             assert "'PATCH'" not in src and "'DELETE'" not in src and "k6/http" not in src, f
+
+
+def test_dropped_iterations_count_as_missing_errors():
+    recs = [json.loads(rec(i)) for i in range(800)]
+    st = W.window_stats(recs, expected=1000, tolerance=100)
+    assert st["missing"] == 100 and st["errors"] == 100 and st["error_rate"] == pytest.approx(100 / 900)
+    assert W.window_stats(recs, expected=850, tolerance=100)["missing"] == 0
+
+
+def test_covered_s_unions_and_clips():
+    assert W.covered_s(15, 120, [(60, 82)]) == 22
+    assert W.covered_s(15, 120, [(10, 20), (18, 30), (110, 130)]) == pytest.approx(15 + 10)
+    assert W.covered_s(15, 120, []) == 0

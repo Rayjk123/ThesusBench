@@ -48,6 +48,7 @@ def main():
     ap.add_argument("--keep", action="store_true", help="leave the stack up")
     ap.add_argument("--reuse", action="store_true", help="stack already up and seeded")
     ap.add_argument("--out")
+    ap.add_argument("--pg-cpus", type=float, help="docker update --cpus on postgres (proposal check)")
     a = ap.parse_args()
     from theseus.env import api as env
     from theseus.load import api as load
@@ -62,6 +63,9 @@ def main():
         n = a.seed if a.seed is not None else SEED[a.stage]
         got = seed(env.endpoints(stack)["lb"], n)
         print(f"[{time.monotonic() - t:.0f}s] up + seeded {got}/{n}", flush=True)
+    if a.pg_cpus:
+        from theseus.env import dockercli as d
+        d.run(["update", "--cpus", str(a.pg_cpus), d.container_name(stack, "postgres")])
     try:
         r = load.run(stack, PACK / "stages" / STAGES[a.stage], out, chaos=not a.no_chaos)
         print(json.dumps({"load": r.as_results(), "thresholds_met": r.thresholds_met, "reruns": r.reruns,
