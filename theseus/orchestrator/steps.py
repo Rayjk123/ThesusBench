@@ -46,8 +46,21 @@ class Steps:
 
     def down(self, stack: str) -> None:
         from theseus.env import api as env
+        from theseus.env import dockercli as d
 
+        # k6 containers (load, background traffic) sit on the stack's network but outside its
+        # compose project, so `compose down` neither removes them nor can remove the network
+        # while they're attached. A harness killed mid-load or mid-rollout leaves them behind
+        # (background traffic runs for up to 6 h).
+        p = d.run(["ps", "-aq", "--filter", f"label=theseus.stack={stack}"], check=False, timeout=30)
+        if p.stdout.split():
+            d.run(["rm", "-f", *p.stdout.split()], check=False, timeout=60)
         env.down(stack, remove_volumes=True)
+
+    def image_exists(self, tag: str) -> bool:
+        from theseus.env import dockercli as d
+
+        return d.image_exists(tag)
 
     def snapshot(self, stack: str, name: str) -> Path:
         from theseus.env import api as env

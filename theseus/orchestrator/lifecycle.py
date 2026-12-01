@@ -14,6 +14,7 @@ import random
 import re
 import shutil
 import subprocess
+import tempfile
 import time
 import traceback
 from dataclasses import asdict, dataclass, field
@@ -166,7 +167,7 @@ class Orchestrator:
     def run(self) -> dict[str, Any]:
         cfg = self.cfg
         if self.dir.exists() and any(self.dir.iterdir()):
-            raise FileExistsError(f"{self.dir} exists; pick another --run-id")
+            raise FileExistsError(f"{self.dir} exists; pick another --run-id (or --resume it)")
         for d in (self.repo, self.results, self.dir / "stages", self.dir / "checkpoints"):
             d.mkdir(parents=True, exist_ok=True)
         self.ledger.touch()
@@ -189,28 +190,42 @@ class Orchestrator:
                 self._fork_base(cfg.from_stage)
             else:
                 commit_all(self.repo, "theseus: initial INFRA.md")
-            for n in cfg.stages:
-                self.log(f"=== stage {n}")
-                doc = self.stage(n)
-                self.verdicts[n] = doc["verdict"]
-                self.meta["verdicts"] = {nn(k): v for k, v in self.verdicts.items()}
-                self.meta["horizon"] = horizon(self.verdicts, cfg.start)
-                self._save_meta()
-                self.log(f"=== stage {n}: verdict {doc['verdict']}, horizon {self.meta['horizon']}")
-                if doc["verdict"] != "pass" and not cfg.keep_going:
-                    rest = [s for s in cfg.stages if s > n]
-                    if rest:
-                        self.meta["stopped_early"] = f"stage {n} failed; not run: {rest}"
-                    break
+            self._stages(cfg.stages)
+        except KeyboardInterrupt:
+            self.meta["interrupted"] = time.time()   # stacks still come down; --resume continues
+            raise
         finally:
-            for s in (self.working, self.clean):
-                self._down_quiet(s)
-            if self.prod_up and not cfg.keep_production:
-                self._down_quiet(self.prod)
-                self.prod_up = False
-            self.meta["finished"] = time.time()
+            self._finish()
+        return self._report()
+
+    def _stages(self, todo: list[int]) -> None:
+        cfg = self.cfg
+        for n in todo:
+            self.log(f"=== stage {n}")
+            doc = self.stage(n)
+            self.verdicts[n] = doc["verdict"]
+            self.meta["verdicts"] = {nn(k): v for k, v in self.verdicts.items()}
             self.meta["horizon"] = horizon(self.verdicts, cfg.start)
             self._save_meta()
+            self.log(f"=== stage {n}: verdict {doc['verdict']}, horizon {self.meta['horizon']}")
+            if doc["verdict"] != "pass" and not cfg.keep_going:
+                rest = [s for s in cfg.stages if s > n]
+                if rest:
+                    self.meta["stopped_early"] = f"stage {n} failed; not run: {rest}"
+                break
+
+    def _finish(self) -> None:
+        cfg = self.cfg
+        for s in (self.working, self.clean):
+            self._down_quiet(s)
+        if self.prod_up and not cfg.keep_production:
+            self._down_quiet(self.prod)
+            self.prod_up = False
+        self.meta["finished"] = time.time()
+        self.meta["horizon"] = horizon(self.verdicts, cfg.start)
+        self._save_meta()
+
+    def _report(self) -> dict[str, Any]:
         try:
             from theseus.report.render import write_report
 
@@ -218,6 +233,126 @@ class Orchestrator:
         except Exception as e:  # noqa: BLE001
             self.log(f"report failed: {type(e).__name__}: {e}")
         return self.meta
+
+    # ------------------------------------------------------------------ resume
+    @classmethod
+    def resume(cls, run_dir: Path, steps: Steps | None = None, log: Callable[[str], None] = print,
+               runs_root: Path | None = None) -> dict[str, Any]:
+        """Continue a run whose harness died (`theseus run --resume`, build spec layer 6).
+
+        The resume point is the stage after the last one fully recorded (steps.json has its
+        step 12). Stray stacks of the run are taken down; the repo is reset to that stage's
+        submission commit; the ledger and production come back from the newest checkpoint at
+        or before it (as a rollback would have left them); anything a later, unfinished
+        stage wrote is removed. With nothing recorded yet, the run starts over."""
+        run_dir = Path(run_dir).resolve()
+        meta = json.loads((run_dir / "run.json").read_text())
+        if meta.get("finished") and not meta.get("interrupted"):
+            raise RuntimeError(f"{run_dir} finished at {meta['finished']}; nothing to resume")
+        meta.pop("interrupted", None)
+        from theseus.agents.api import Budget
+
+        cfg = RunConfig(pack=Path(meta["pack_dir"]), stages=list(meta["stages"]), agent=meta["agent"],
+                        run_id=meta["run"], keep_going=meta.get("keep_going", False),
+                        unsandboxed=meta.get("unsandboxed", False), seed=meta.get("seed", 0),
+                        no_seed=meta.get("no_seed", False), no_load=meta.get("no_load", False),
+                        budget=Budget(**meta.get("budget", {})), from_stage=meta.get("from"),
+                        model=meta.get("model"))
+        o = cls(cfg, steps, runs_root or run_dir.parent, log)
+        o._cleanup_strays()
+        done = [n for n in cfg.stages if o._stage_recorded(n)]
+        last = done[-1] if done else None
+        if last is None:
+            log(f"resume {cfg.run_id}: no stage recorded; starting over")
+            o._wipe(keep=("run.json",))
+            prev = dict(meta)
+            (o.dir / "run.json").unlink(missing_ok=True)
+            res = o.run()
+            o.meta["resumed"] = prev.get("resumed", []) + [{"ts": time.time(), "from_stage": cfg.start}]
+            o._save_meta()
+            return res
+        todo = [n for n in cfg.stages if n > last]
+        log(f"resume {cfg.run_id}: stages {done} recorded; continuing with {todo}")
+        o.meta = meta
+        o.meta.setdefault("resumed", []).append({"ts": time.time(), "from_stage": todo[0] if todo else None})
+        o.verdicts = {n: json.loads((o.results / f"{nn(n)}.json").read_text())["verdict"] for n in done}
+        # Forget whatever an unfinished stage left behind.
+        for n in cfg.stages:
+            if n > last:
+                shutil.rmtree(o.dir / "stages" / nn(n), ignore_errors=True)
+                shutil.rmtree(o.dir / "checkpoints" / nn(n), ignore_errors=True)
+                for f in (f"{nn(n)}.json", f"{nn(n)}.tests.json"):
+                    (o.results / f).unlink(missing_ok=True)
+        commit = json.loads((o.results / f"{nn(last)}.json").read_text()).get("commit")
+        if commit and commit != "unknown":
+            _git(o.repo, "reset", "-q", "--hard", commit)
+            _git(o.repo, "clean", "-qfdx")
+        try:
+            stop = next((n for n in done if o.verdicts[n] != "pass"), None)
+            if todo and (cfg.keep_going or stop is None):
+                ck = max((n for n in done if (o.dir / "checkpoints" / nn(n) / "checkpoint.json").exists()),
+                         default=None)
+                if ck is not None:
+                    o._restore_production(ck)
+                elif cfg.from_stage:
+                    raise RuntimeError("forked run with no checkpoint after the fork base; start a new run")
+                o._stages(todo)
+        except KeyboardInterrupt:
+            o.meta["interrupted"] = time.time()
+            raise
+        finally:
+            o._finish()
+        return o._report()
+
+    def _stage_recorded(self, n: int) -> bool:
+        p = self.dir / "stages" / nn(n) / "steps.json"
+        if not p.exists() or not (self.results / f"{nn(n)}.json").exists():
+            return False
+        try:
+            return any(e.get("step") == 12 for e in json.loads(p.read_text()).get("steps", []))
+        except ValueError:
+            return False
+
+    def _cleanup_strays(self) -> None:
+        """Take down every stack of this run and any k6 container a killed harness left."""
+        for s in (self.working, self.clean, self.prod):
+            self._down_quiet(s)
+
+    def _wipe(self, keep: tuple[str, ...] = ()) -> None:
+        for p in self.dir.iterdir():
+            if p.name in keep:
+                continue
+            shutil.rmtree(p) if p.is_dir() else p.unlink()
+
+    def _restore_production(self, n: int) -> None:
+        """Production as checkpoint n left it: its image, volumes, ledger and seed count."""
+        ck = self.dir / "checkpoints" / nn(n)
+        image = json.loads((ck / "checkpoint.json").read_text()).get("image") or f"theseus-run-{self.cfg.run_id}:{nn(n)}"
+        if not self.steps.image_exists(image):
+            # Rebuild it from stage n's submission (the repo is at or after it).
+            c = json.loads((self.results / f"{nn(n)}.json").read_text()).get("commit")
+            with tempfile.TemporaryDirectory(prefix="theseus-resume-") as tmp:
+                _git(self.repo, "worktree", "add", "-q", "--detach", tmp, c)
+                try:
+                    self.steps.build(Path(tmp), image, self.dir / "stages" / nn(n) / "resume-build.log")
+                finally:
+                    _git(self.repo, "worktree", "remove", "--force", tmp, check=False)
+        self.steps.up(self.prod, image, "production")
+        self.prod_up = True
+        self.prod_image = image
+        snap = self.steps.snapshot_dir(self.prod, "resume")
+        if snap.exists():
+            shutil.rmtree(snap)
+        snap.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copytree(ck, snap, ignore=shutil.ignore_patterns("ledger.jsonl", "checkpoint.json", "seed_state.json"))
+        self.steps.restore(self.prod, "resume")
+        shutil.copy2(ck / "ledger.jsonl", self.ledger)
+        ss = self.steps.stack_dir(self.prod) / "seed_state.json"
+        if (ck / "seed_state.json").exists():
+            shutil.copy2(ck / "seed_state.json", ss)
+        else:
+            ss.unlink(missing_ok=True)
+        self.log(f"production restored from checkpoint {nn(n)} ({image})")
 
     def _save_meta(self) -> None:
         (self.dir / "run.json").write_text(json.dumps(self.meta, indent=2) + "\n")
