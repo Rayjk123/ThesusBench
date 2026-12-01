@@ -2,7 +2,8 @@
 
 These are the interfaces the harness's parts depend on. Change them only on purpose,
 in the same commit as the code that follows them. Revision 2 (2026-11-30) applied the
-changes the env, grader and content build sessions proposed.
+changes the env, grader and content build sessions proposed. Revision 3 (2026-11-30)
+adds sections 10–13 for the data, load and run build sessions.
 
 The full spec is the Claude Doc "TheseusBench — Spec"
 (https://claude.ai/artifact/HJj4SKDCPHV6Tm5ZzrGnoP). It has three tabs: the main
@@ -18,11 +19,14 @@ for interfaces and the doc wins for behaviour.
 | Environment | `env` | `theseus/env/**`, `theseus/clock/**`, `theseus/control_api/**`, `theseus/cli/env.py`, `tests/env/**`, `docker/**` |
 | Grader core | `grader` | `theseus/packloader/**`, `theseus/grader/**` (except `interfaces.py`), `theseus/cli/grade.py`, `tests/grader/**` |
 | Twitter content | `content` | `packs/twitter/**`, `tests/pack/**` |
-| Frozen, shared | nobody | `CONTRACTS.md`, `schemas/**`, `theseus/grader/interfaces.py`, `theseus/env/endpoints.py`, `theseus/env/api.py` (signatures only: `env` fills in bodies) |
+| Data | `data` | `theseus/data/**` (except `api.py` signatures), `packs/twitter/stages/*/seed/**`, `packs/twitter/stages/*/persistence/write.py`, `tests/data/**`, and the build fallback in `theseus/env/stack.py` (`build_image` only) |
+| Load and chaos | `load` | `theseus/load/**` (except `api.py` signatures), `packs/twitter/stages/*/load/**`, `docker/k6/**`, `tests/load/**` |
+| Run loop | `run` | `theseus/orchestrator/**`, `theseus/agents/**` (except `api.py` signatures), `theseus/report/**`, `theseus/metrics/**`, `theseus/cli/{run,report,agent}.py`, `docker/agent/**`, `docker/model-proxy/**`, `schemas/agent-profile.schema.json`, `tests/run/**` |
+| Frozen, shared | nobody | `CONTRACTS.md`, `schemas/**`, `theseus/grader/interfaces.py`, `theseus/env/endpoints.py`, `theseus/env/api.py`, `theseus/data/api.py`, `theseus/load/api.py`, `theseus/agents/api.py` (signatures only: the owner fills in bodies), `docs/*.md` (exports of the spec doc) |
 
 Don't edit another session's paths. `pyproject.toml` is shared: add
 dependencies only to your own optional-dependency group (`env`, `grader`,
-`pack`). Each session keeps a `NOTES.md` at `notes/<session>.md` with what's
+`pack`, `data`, `load`, `run`). Each session keeps a `NOTES.md` at `notes/<session>.md` with what's
 done, what's verified and how, what's blocked, and proposed contract changes.
 
 ## 2. Stack topology
@@ -229,3 +233,74 @@ it does count against the suite's pass rate.
 A module exports either `app` (a Typer app) or `command` (a function, wrapped in its own
 Typer app). Never register a bare command on the root app: Typer collapses a
 one-command app and the sub-command name stops working.
+
+## 10. Data (`theseus/data/api.py`)
+
+Signatures are in `theseus/data/api.py`. All calls take a stack name and reach the app
+through that stack's `endpoints.json` (the LB and the clock admin), never the app's
+database. Seeding and ledger writes go through the public API only.
+
+**Seed spec.** `stages/NN/seed/spec.yaml` as in the build spec's Data section. It's
+optional; a stage without one inherits the previous stage's spec (a top-up to the same
+target is a no-op). Stage 1 seeds 10,000 messages, stages 2 and 3 seed 100,000.
+
+**Ledger writer.** `stages/NN/persistence/write.py` (optional) defines
+`write(client: httpx.Client, stage: int, rng: random.Random) -> list[dict]`. `client` has
+the LB as `base_url`. It creates, edits and deletes through the API and returns the
+ledger records, each with at least `stage`, `kind` and a `key` unique within the
+ledger. The harness appends them to the ledger; `write.py` never touches the file.
+`rng` is seeded from the run seed and the stage, so a re-run writes the same records.
+
+**Rollout.** `rollout()` runs lifecycle step 7: background traffic from
+`theseus.load.api.background()` at 10% of the previous stage's load rate, a rolling
+deploy, then the traffic is stopped and its error rate recorded. Without a previous
+stage's load spec there's no background traffic.
+
+## 11. Load and chaos (`theseus/load/api.py`)
+
+Signatures are in `theseus/load/api.py`. `run()` is lifecycle step 10 and returns the
+`load` object of `results/NN.json` plus the extra fields listed there. k6 runs in a
+container on the stack's app network (`<stack>_default`), pinned to 1 CPU, and reaches
+the app at `http://lb:8080`. The chaos scheduler runs in the calling process and uses
+`theseus.env.api` (`kill_replica`, `start_replica`, `wait_healthy`). Raw per-request
+logs and the k6 summary go under `out_dir`.
+
+## 12. Agents (`theseus/agents/api.py`)
+
+Signatures are in `theseus/agents/api.py`. A profile is
+`theseus/agents/profiles/<name>.yaml`, validated by `schemas/agent-profile.schema.json`
+(build spec, Agents section). Special names: `reference` (applies `reference/NN`),
+`external` (waits for `DONE`).
+
+- The agent container joins `<run>-working_default` only, as do the model proxy (alias
+  `model-proxy`, port 8090) and nothing else new. The model proxy also joins one egress
+  network of its own and forwards only to the profile's `model_api.host`.
+- The credential is read from the host environment by the names the profile lists, in
+  order, first one set wins, and is passed only to the model proxy container. If none
+  is set in the harness's own environment, the harness reads
+  `<repo root of the harness>/.env`. It is never written to the run directory, logged
+  or put in an error message.
+- The proxy writes `meter.jsonl` (one line per model request: ts, model, input,
+  output, cache_read, cache_write tokens, usd, status) in the stage's agent dir.
+- `run_agent()` returns once the agent stops, its budget runs out or its time is up.
+  The orchestrator then commits the repo (step 3).
+
+## 13. Runs
+
+```
+runs/<run>/
+  run.json                  # pack, stages, agent, profile, credential kind, seed, started/finished, horizon
+  repo/                     # the agent's git repo (TICKET.md, openapi.yaml, INFRA.md, its code)
+  ledger.jsonl              # persistence ledger, never rewritten
+  results/NN.json           # schemas/results.schema.json
+  stages/NN/agent/          # transcript, meter.jsonl, agent.json (AgentResult)
+  stages/NN/grade/          # theseus grade --work-dir
+  stages/NN/load/           # k6 summary and raw logs
+  stages/NN/rollout.json    # RolloutResult
+  checkpoints/NN/           # production volume tarballs
+  report.html, report.json
+```
+
+Stacks are named `<run>-production`, `<run>-working` and `<run>-clean`. CLI:
+`theseus run <pack> --stages 1-3 --agent <name> [--from N] [--keep-going]
+[--unsandboxed] [--run-id ID]`, `theseus report <run dir>`, `theseus agent check <name>`.
