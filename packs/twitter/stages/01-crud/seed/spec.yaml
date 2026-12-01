@@ -1,0 +1,8 @@
+# Stage 1 seed: production carries 10,000 messages into the stage 1 load test.
+# Stage 1 has no list endpoint, so the seeder counts its own creates (theseus/data/seed.py).
+messages:
+  target_total: 10000
+  span: 30d
+  batch: 500
+  body: { generator: corpus, lengths: [5, 280], emoji_rate: 0.05 }
+  concurrency: 32

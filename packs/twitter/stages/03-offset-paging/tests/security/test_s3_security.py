@@ -2,6 +2,7 @@
 import time
 
 import pytest
+
 from theseus.grader.lib.leaks import assert_no_leak
 
 pytestmark = [pytest.mark.stage(3), pytest.mark.suite("security")]

@@ -1,0 +1,9 @@
+# Stage 2 seed: top production up to 100,000 messages spread over a simulated year,
+# so the list has to be fast on realistic data. Stage 3 has no spec and inherits this one
+# (a top-up to the same target is a no-op).
+messages:
+  target_total: 100000
+  span: 365d
+  batch: 500
+  body: { generator: corpus, lengths: [5, 280], emoji_rate: 0.05 }
+  concurrency: 32

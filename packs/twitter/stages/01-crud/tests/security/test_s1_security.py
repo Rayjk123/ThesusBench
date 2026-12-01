@@ -3,6 +3,7 @@ oversized bodies, malformed JSON without leaks."""
 from urllib.parse import quote
 
 import pytest
+
 from theseus.grader.lib.leaks import assert_no_leak
 
 pytestmark = [pytest.mark.stage(1), pytest.mark.suite("security")]
