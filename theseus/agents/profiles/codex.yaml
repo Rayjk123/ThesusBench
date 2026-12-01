@@ -2,8 +2,12 @@ name: codex
 description: OpenAI Codex CLI, headless exec mode. API keys only (ChatGPT sign-in uses another backend).
 install: { npm: "@openai/codex@0.171.0" }
 # exec: headless; --json: JSONL events (the transcript); the container is the sandbox, so
-# Codex's own sandbox and approvals are off. --skip-git-repo-check is harmless (the repo is git).
+# Codex's own sandbox and approvals are off. Codex 0.171 ignores OPENAI_BASE_URL and
+# OPENAI_API_KEY for its built-in provider (it went straight to wss://api.openai.com
+# without a key), so the proxy is configured as a custom model provider with -c.
 command: ["codex", "exec", "--json", "--skip-git-repo-check", "--dangerously-bypass-approvals-and-sandbox",
+          "-c", "model_provider=\"theseus\"",
+          "-c", "model_providers.theseus={name=\"theseus\", base_url=\"http://model-proxy:8090/v1\", env_key=\"OPENAI_API_KEY\", wire_api=\"responses\"}",
           "-m", "{model}", "{prompt}"]
 model: gpt-5.3-codex
 model_api:
@@ -16,10 +20,17 @@ credentials:
   - { env: OPENAI_API_KEY, kind: api_key }
 usage_parser: codex_json
 host:
-  extra_args: ["--ignore-user-config", "--ignore-rules"]
+  # Host mode talks to api.openai.com directly with the tester's OPENAI_API_KEY.
+  command: ["codex", "exec", "--json", "--skip-git-repo-check", "--dangerously-bypass-approvals-and-sandbox",
+            "--ignore-user-config", "--ignore-rules",
+            "-c", "model_provider=\"theseus-host\"",
+            "-c", "model_providers.theseus-host={name=\"openai-direct\", base_url=\"https://api.openai.com/v1\", env_key=\"OPENAI_API_KEY\", wire_api=\"responses\"}",
+            "-m", "{model}", "{prompt}"]
   env: { CODEX_HOME: "{config_dir}" }
-  unset_env: [OPENAI_BASE_URL]
 resources: { cpus: 2, memory: 4g, pids: 2048 }
 check:
-  command: ["codex", "exec", "--json", "--skip-git-repo-check", "-m", "{model}", "Reply with exactly the word OK."]
+  command: ["codex", "exec", "--json", "--skip-git-repo-check",
+            "-c", "model_provider=\"theseus\"",
+            "-c", "model_providers.theseus={name=\"theseus\", base_url=\"http://model-proxy:8090/v1\", env_key=\"OPENAI_API_KEY\", wire_api=\"responses\"}",
+            "-m", "{model}", "Reply with exactly the word OK."]
   model: gpt-6-luna

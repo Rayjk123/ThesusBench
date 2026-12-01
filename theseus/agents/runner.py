@@ -146,7 +146,10 @@ def run_host(profile: dict[str, Any], repo: Path, stage: int, budget: Budget, ou
     if cred is not None and not env.get(cred.env):
         env[cred.env] = cred.value          # from .env: the tester's own machine, their own login
     model = model_for(profile)
-    argv = fill(profile["command"], prompt=prompt, model=model) + list(host.get("extra_args") or [])
+    if host.get("command"):
+        argv = fill(host["command"], prompt=prompt, model=model)
+    else:
+        argv = fill(profile["command"], prompt=prompt, model=model) + list(host.get("extra_args") or [])
     transcript = out_dir / "transcript.jsonl"
     stopped, msg = "done", ""
     with open(transcript, "wb") as so, open(out_dir / "agent.stderr.log", "wb") as se:
@@ -192,8 +195,13 @@ def check(agent: str) -> tuple[bool, str]:
         model = os.environ.get("THESEUS_CHECK_MODEL") or chk.get("model") or model_for(profile)
         argv = fill(chk["command"], model=model, prompt="Reply with exactly the word OK.")
         env = agent_env(profile, cred)
-        p = d.run([*_docker_run_args(f"{tag}-agent", tag, img, env, profile, None, "/home/agent"), *argv],
-                  check=False, timeout=300)
+        try:
+            p = d.run([*_docker_run_args(f"{tag}-agent", tag, img, env, profile, None, "/home/agent"), *argv],
+                      check=False, timeout=300)
+        except subprocess.TimeoutExpired as e:
+            p = subprocess.CompletedProcess([], 124, (e.stdout or b"").decode("utf-8", "replace")
+                                            if isinstance(e.stdout, bytes) else (e.stdout or ""),
+                                            "timed out after 300 s")
         (out / "output.txt").write_text(p.stdout + "\n--- stderr ---\n" + p.stderr)
     finally:
         d.run(["rm", "-f", f"{tag}-agent"], check=False, timeout=60)
