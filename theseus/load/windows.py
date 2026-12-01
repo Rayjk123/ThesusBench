@@ -204,3 +204,14 @@ def lost_write_candidates(raw: Raw) -> list:
 
 def _key(i) -> str:
     return str(i)
+
+
+def foreign_ids(raw: Raw) -> list:
+    """IDs the run read, patched or deleted without having created them (must be empty)."""
+    created = {_key(r["id"]) for r in raw.pool + raw.records
+               if r.get("n") in ("pool", "post") and r.get("s") == 201 and r.get("id") is not None}
+    out = []
+    for r in raw.records:
+        if r.get("n") in ("get", "patch", "delete") and r.get("id") is not None and _key(r["id"]) not in created:
+            out.append(r["id"])
+    return out

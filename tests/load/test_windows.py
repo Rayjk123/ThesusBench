@@ -213,3 +213,19 @@ def test_docker_kill_offsets_match_events_in_k6_clock():
     assert events[0]["docker_kill_offset_s"] == pytest.approx(60.12)
     assert events[0]["docker_kill_delta_s"] == pytest.approx(0.12)
     assert "docker_kill_offset_s" not in events[1]
+
+
+def test_foreign_ids_flags_writes_to_ids_the_run_did_not_create():
+    raw = raw_from([rec(1, n="post", s=201, id=10), rec(2, n="patch", id=1), rec(3, n="delete", s=204, id=10),
+                    rec(4, n="patch", id=999), rec(5, n="get", id=7)], pool=[1])
+    assert W.foreign_ids(raw) == [999, 7]
+
+
+def test_scripts_only_touch_ids_they_created():
+    """Static guard on the JS: PATCH/DELETE/GET ids come only from the setup pool or `mine`."""
+    js = (ROOT / "theseus" / "load" / "k6" / "theseus.js").read_text()
+    assert "mine.splice" in js and "data.pool" in js
+    for stage in ("01-crud", "02-list", "03-offset-paging"):
+        for f in (STAGES / stage / "load").glob("*.js"):
+            src = f.read_text()
+            assert "'PATCH'" not in src and "'DELETE'" not in src and "k6/http" not in src, f

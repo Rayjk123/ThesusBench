@@ -6,9 +6,12 @@
 // before the scenario starts). The harness computes windows, p95 and error rates from these
 // lines, never from k6's own summary.
 //
-// Safety: the traffic only ever changes messages it created itself. GET and PATCH use the
-// pool that setup() creates; DELETE only removes messages this VU created during the run.
-// So it can run against a production stack without touching seeded or ledger data.
+// Safety (production holds persistence-ledger records): the traffic only ever reads, PATCHes
+// or DELETEs message ids that this k6 run created itself. GET and PATCH use the pool that this
+// run's setup() created (falling back to this VU's own creates); DELETE only removes messages
+// this VU created. It never touches seeded or ledger ids. The harness verifies this from the
+// raw log (foreign_ids, which must be 0). A request is an error unless its status is exactly
+// the expected one: POST 201, GET 200, PATCH 200, DELETE 204, list 200.
 import http from 'k6/http';
 
 const BASE = __ENV.TARGET || 'http://lb:8080';
@@ -118,7 +121,7 @@ export const ops = {
   get(data) {
     const id = readTarget(data);
     if (id === null) return ops.post(data);
-    log(request('get', 'GET', msgPath(id), null, 200).rec);
+    log(request('get', 'GET', msgPath(id), null, 200, { id }).rec);
   },
   post() {
     const { res, rec } = request('post', 'POST', '/messages', { body: text() }, 201);
@@ -129,7 +132,7 @@ export const ops = {
   patch(data) {
     const id = readTarget(data);
     if (id === null) return ops.post(data);
-    log(request('patch', 'PATCH', msgPath(id), { body: text() }, 200).rec);
+    log(request('patch', 'PATCH', msgPath(id), { body: text() }, 200, { id }).rec);
   },
   delete(data) {
     if (!mine.length) return ops.post(data);

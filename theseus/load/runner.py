@@ -172,6 +172,8 @@ def run_attempt(stack: str, spec: LoadSpec, out: Path, chaos_on: bool, ops: EnvO
     a["chaos_events"] = events
     a["pool"] = {"created": sum(1 for r in raw.pool if r.get("ok")), "wanted": spec.pool}
     a["k6_warnings"] = raw.other[:20]
+    foreign = W.foreign_ids(raw)
+    a["foreign_ids"] = {"count": len(foreign), "sample": foreign[:10]}
     a["dropped_iterations"] = _dropped(out / "summary.json")
     if spec.lost_writes:
         ops.wait_healthy(stack, 180)
@@ -226,6 +228,7 @@ def run(stack: str, stage_dir: Path, out_dir: Path, chaos: bool = True,
             "lost_writes": [a["lost_writes"] for a in attempts],
             "chaos_events": best.get("chaos_events", []),
             "dropped_iterations": best.get("dropped_iterations"),
+            "foreign_ids": sum(a.get("foreign_ids", {}).get("count", 0) for a in attempts),
             "attempts": [{"thresholds_met": a["thresholds_met"], "checks": a["checks"]} for a in attempts],
             "spec": {"rate": spec.rate, "duration_s": spec.duration_s, "warmup_s": spec.warmup_s,
                      "mix": spec.mix, "p95_of": spec.p95_of, "chaos": [asdict(c) for c in spec.chaos] if chaos else []},
