@@ -253,3 +253,16 @@ def test_horizon_and_verdict_helpers():
 def test_bad_run_id(tmp_path):
     with pytest.raises(ValueError):
         Orchestrator(RunConfig(PACK, [1], "reference", "Bad_ID"), FakeSteps(tmp_path), runs_root=tmp_path)
+
+
+def test_failed_ledger_write_fails_persistence(tmp_path, monkeypatch):
+    """An app that loses data makes the ledger write fail (e.g. a DELETE gets 404 on the
+    other replica). That must fail the stage, not leave an empty ledger counted as 100%."""
+    def boom(self, stack, stage_dir, stage, ledger, rng):
+        raise RuntimeError("DELETE /messages/7 -> 404")
+    monkeypatch.setattr(FakeSteps, "write_ledger", boom)
+    o, meta, _ = _run(tmp_path, keep_going=True)
+    doc = json.loads((o.dir / "results" / "01.json").read_text())
+    p = doc["suites"]["persistence"]
+    assert p["failed"] >= 1 and p["failures"][-1]["id"] == "01.persistence.ledger_write"
+    assert doc["verdict"] == "fail" and meta["horizon"] == 0

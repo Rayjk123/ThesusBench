@@ -503,7 +503,12 @@ class Orchestrator:
                     written = steps.write_ledger(self.prod, st.dir, n, self.ledger, rng)
                     extra["ledger_written"] = written
                     return written
-                log.run(8, "persistence", persistence)
+                status8, _ = log.run(8, "persistence", persistence)
+                if status8 == "failed":
+                    # The ledger write goes through the app's API. If it fails, the app lost or
+                    # refused data, so the stage can't pass persistence: otherwise the next
+                    # stage would check an empty ledger and count that as 100%.
+                    extra["persistence_failed"] = log.entries[-1].get("message", "step 8 failed")
                 # 9. Seed
                 if cfg.no_seed:
                     log.skip(9, "seed", "--no-seed")
@@ -573,6 +578,11 @@ class Orchestrator:
             if agent.usd is not None:
                 cost["usd"] = float(agent.usd)
             doc["cost"] = cost
+        if extra.get("persistence_failed"):
+            s = doc.setdefault("suites", {}).setdefault("persistence", {"passed": 0, "failed": 0})
+            s["failed"] = s.get("failed", 0) + 1
+            s.setdefault("failures", []).append({"id": f"{nn(n)}.persistence.ledger_write", "kind": "assertion",
+                                                 "message": str(extra["persistence_failed"])[:500]})
         doc["verdict"] = stage_verdict(doc, errors)
         res.validate(doc)
         res.write(doc, self.results)
