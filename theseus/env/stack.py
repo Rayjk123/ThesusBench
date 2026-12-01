@@ -460,6 +460,16 @@ def logs(stack: str, service: str, tail: int = 200) -> str:
 
 
 # ---------------------------------------------------------------- image build
+class BuildProxyUnavailable(RuntimeError):
+    """The package proxy couldn't be started, so a restricted build is impossible."""
+
+
+def _record_build(rec: dict) -> None:
+    runs_dir().mkdir(parents=True, exist_ok=True)
+    with open(runs_dir() / "_builds.jsonl", "a") as f:
+        f.write(json.dumps(rec) + "\n")
+
+
 def build_image(repo: Path, tag: str, timeout_s: int = 900, log_path: Path | None = None) -> str:
     """Build `repo`'s Dockerfile with RUN steps on the internal build network.
 
@@ -469,9 +479,10 @@ def build_image(repo: Path, tag: str, timeout_s: int = 900, log_path: Path | Non
 
     This uses the classic builder (DOCKER_BUILDKIT=0): it is the only builder that can
     put RUN steps on a user-defined network while the daemon still pulls FROM images.
-    If the package proxy can't be started, or THESEUS_BUILD_MODE=plain, it falls back
-    to a plain BuildKit build with normal network and records that in
-    runs/_builds.jsonl (mode "plain").
+    If the package proxy can't be started, it raises BuildProxyUnavailable (after
+    recording the attempt in runs/_builds.jsonl): a build must never silently get full
+    network. THESEUS_BUILD_MODE=plain is the explicit opt-in to a plain BuildKit build
+    with normal network; it is recorded as mode "plain" with reason "THESEUS_BUILD_MODE=plain".
     """
     from theseus.env.endpoints import BUILD_ENV
 
@@ -486,8 +497,12 @@ def build_image(repo: Path, tag: str, timeout_s: int = 900, log_path: Path | Non
             if not pkgproxy.is_running():
                 pkgproxy.ensure_up()
         except Exception as e:  # noqa: BLE001
-            mode = "plain"
             reason = f"package proxy unavailable: {e}"
+            _record_build({"ts": time.time(), "repo": str(repo), "tag": tag, "mode": "restricted",
+                           "rc": None, "seconds": 0.0, "error": reason[:1000]})
+            raise BuildProxyUnavailable(
+                f"{reason}. Refusing to build {tag} with full network; "
+                "set THESEUS_BUILD_MODE=plain to opt in explicitly.") from e
     args = []
     for k, v in BUILD_ENV.items():
         args += ["--build-arg", f"{k}={v}"]
@@ -502,11 +517,9 @@ def build_image(repo: Path, tag: str, timeout_s: int = 900, log_path: Path | Non
         Path(log_path).write_text(f"# mode={mode}\n{p.stdout}\n{p.stderr}")
     rec = {"ts": t0, "repo": str(repo), "tag": tag, "mode": mode, "rc": p.returncode,
            "seconds": round(time.time() - t0, 1)}
-    if mode == "plain" and os.environ.get("THESEUS_BUILD_MODE") != "plain":
-        rec["reason"] = reason
-    runs_dir().mkdir(parents=True, exist_ok=True)
-    with open(runs_dir() / "_builds.jsonl", "a") as f:
-        f.write(json.dumps(rec) + "\n")
+    if mode == "plain":
+        rec["reason"] = "THESEUS_BUILD_MODE=plain"
+    _record_build(rec)
     if p.returncode != 0:
         raise d.DockerError(["build", tag], p.returncode, p.stdout, p.stderr)
     return d.image_id(tag)
