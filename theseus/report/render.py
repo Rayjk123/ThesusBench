@@ -1,0 +1,147 @@
+"""Run reporter (R5): `theseus report <run dir>` writes report.json and report.html from
+run.json, results/NN.json and the per-stage records."""
+from __future__ import annotations
+
+import json
+import time
+from pathlib import Path
+from typing import Any
+
+import jinja2
+
+SUITES = ("feature", "regression", "retirement", "persistence", "security")
+
+
+def _read(p: Path) -> Any:
+    try:
+        return json.loads(p.read_text())
+    except (OSError, ValueError):
+        return None
+
+
+def build(run_dir: Path) -> dict[str, Any]:
+    run_dir = Path(run_dir)
+    meta = _read(run_dir / "run.json") or {}
+    stages = []
+    totals = {"wall_seconds": 0.0, "tokens_in": 0, "tokens_out": 0, "usd": 0.0}
+    has_usd = False
+    for rp in sorted((run_dir / "results").glob("[0-9][0-9].json")):
+        r = _read(rp) or {}
+        n = int(rp.stem)
+        sdir = run_dir / "stages" / rp.stem
+        steps = _read(sdir / "steps.json") or {}
+        agent = _read(sdir / "agent" / "agent.json") or {}
+        rollout = _read(sdir / "rollout.json") or {}
+        suites = {}
+        for s in SUITES:
+            v = (r.get("suites") or {}).get(s)
+            if v is None:
+                continue
+            ran = v["passed"] + v["failed"]
+            suites[s] = {"passed": v["passed"], "failed": v["failed"], "skipped": v.get("skipped", 0),
+                         "critical_failed": v.get("critical_failed", 0),
+                         "rate": round(v["passed"] / ran, 4) if ran else None,
+                         "failures": [f["id"] for f in v.get("failures", [])][:50]}
+        cost = r.get("cost") or {}
+        for k in ("wall_seconds", "tokens_in", "tokens_out"):
+            totals[k] += cost.get(k) or 0
+        if cost.get("usd") is not None:
+            totals["usd"] += cost["usd"]
+            has_usd = True
+        stages.append({
+            "stage": n, "verdict": r.get("verdict"), "commit": r.get("commit"), "deploy": r.get("deploy") or {},
+            "rollout_traffic": rollout.get("traffic"), "rollout_requests": rollout.get("requests"),
+            "suites": suites, "contract_violations": r.get("contract_violations", 0),
+            "load": r.get("load"), "static": r.get("static"), "cost": cost,
+            "agent": {k: agent.get(k) for k in ("stopped", "message", "credential_kind", "official", "model",
+                                                "mode") if k in agent},
+            "steps": [{k: e.get(k) for k in ("step", "name", "status", "seconds", "message")}
+                      for e in steps.get("steps", [])],
+            "fallbacks": steps.get("fallbacks", []),
+        })
+    totals["wall_seconds"] = round(totals["wall_seconds"], 1)
+    totals["usd"] = round(totals["usd"], 6) if has_usd else None
+    passed = sum(1 for s in stages if s["verdict"] == "pass")
+    return {
+        "run": meta.get("run"), "pack": meta.get("pack"), "agent": meta.get("agent"), "model": meta.get("model"),
+        "from": meta.get("from"), "stages_planned": meta.get("stages"),
+        "horizon": meta.get("horizon"), "stage_pass_rate": round(passed / len(stages), 4) if stages else None,
+        "official": meta.get("official"), "credential_kind": meta.get("credential_kind"),
+        "flags": {k: meta.get(k) for k in ("no_seed", "no_load", "keep_going", "unsandboxed")},
+        "fork_base": meta.get("fork_base"), "stopped_early": meta.get("stopped_early"),
+        "started": meta.get("started"), "finished": meta.get("finished"),
+        "cost_total": totals, "stages": stages, "generated": time.time(),
+    }
+
+
+TEMPLATE = """<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TheseusBench run {{ r.run }}</title>
+<style>
+:root{--bg:#fbfbf9;--fg:#1d1d1b;--muted:#6b6b66;--line:#e3e2dc;--card:#fff;--pass:#1f7a3f;--fail:#b3261e;--warn:#9a6700}
+@media (prefers-color-scheme: dark){:root{--bg:#161614;--fg:#ecebe6;--muted:#a3a29b;--line:#34332f;--card:#1f1f1c;--pass:#5cc285;--fail:#f08a80;--warn:#e0b350}}
+body{background:var(--bg);color:var(--fg);font:14px/1.45 -apple-system,system-ui,Segoe UI,sans-serif;margin:0;padding:24px 16px}
+main{max-width:1100px;margin:0 auto}h1{font-size:22px;margin:0 0 4px}h2{font-size:16px;margin:28px 0 8px}
+.muted{color:var(--muted)}.kpis{display:flex;flex-wrap:wrap;gap:12px;margin:16px 0}
+.kpi{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:10px 14px;min-width:120px}
+.kpi b{display:block;font-size:22px}table{border-collapse:collapse;width:100%;background:var(--card);font-variant-numeric:tabular-nums}
+th,td{border-bottom:1px solid var(--line);padding:6px 8px;text-align:left;vertical-align:top}th{color:var(--muted);font-weight:600}
+.wrap{overflow-x:auto}.pass{color:var(--pass);font-weight:600}.fail,.error{color:var(--fail);font-weight:600}.warn{color:var(--warn)}
+code{font-size:12px}details{margin:6px 0}
+</style></head><body><main>
+<h1>Run {{ r.run }}</h1>
+<div class="muted">pack {{ r.pack }} · agent {{ r.agent }}{% if r.model %} ({{ r.model }}){% endif %}
+{% if r.from %} · forked start from stage {{ r.from }}{% endif %} · {{ "official" if r.official else "unofficial" }}
+{% if r.credential_kind %} · credential {{ r.credential_kind }}{% endif %}
+{% for k, v in r.flags.items() if v %} · {{ k }}{% endfor %}</div>
+<div class="kpis">
+<div class="kpi"><span class="muted">Horizon</span><b>{{ r.horizon }}</b></div>
+<div class="kpi"><span class="muted">Stages passed</span><b>{{ r.stages|selectattr("verdict","equalto","pass")|list|length }} / {{ r.stages|length }}</b></div>
+<div class="kpi"><span class="muted">Wall time</span><b>{{ "%.0f"|format(r.cost_total.wall_seconds) }} s</b></div>
+<div class="kpi"><span class="muted">Tokens in / out</span><b>{{ r.cost_total.tokens_in }} / {{ r.cost_total.tokens_out }}</b></div>
+<div class="kpi"><span class="muted">Cost</span><b>{% if r.cost_total.usd is not none %}${{ "%.4f"|format(r.cost_total.usd) }}{% else %}–{% endif %}</b></div>
+</div>
+{% if r.stopped_early %}<p class="warn">{{ r.stopped_early }}</p>{% endif %}
+{% if r.fork_base %}<p class="muted">Forked from the stage {{ r.fork_base.stage }} reference checkpoint <code>{{ r.fork_base.checkpoint }}</code>.</p>{% endif %}
+
+<h2>Stages</h2><div class="wrap"><table>
+<tr><th>Stage</th><th>Verdict</th><th>Commit</th>{% for s in suites %}<th>{{ s }}</th>{% endfor %}<th>Contract</th><th>Clean deploy</th><th>Production</th><th>Rollout errors</th></tr>
+{% for st in r.stages %}<tr><td>{{ "%02d"|format(st.stage) }}</td><td class="{{ st.verdict }}">{{ st.verdict }}</td><td><code>{{ st.commit }}</code></td>
+{% for s in suites %}<td>{% set v = st.suites.get(s) %}{% if v %}{{ v.passed }}/{{ v.passed + v.failed }}{% if v.critical_failed %} <span class="fail">({{ v.critical_failed }} critical)</span>{% endif %}{% else %}<span class="muted">–</span>{% endif %}</td>{% endfor %}
+<td>{{ st.contract_violations }}</td><td>{{ st.deploy.clean }}</td><td>{{ st.deploy.production }}</td>
+<td>{% if st.deploy.rollout_error_rate is defined %}{{ "%.4f"|format(st.deploy.rollout_error_rate) }}{% endif %} <span class="muted">traffic: {{ st.rollout_traffic or "–" }}{% if st.rollout_requests %}, {{ st.rollout_requests }} req{% endif %}</span></td></tr>{% endfor %}
+</table></div>
+
+<h2>Load, code quality and cost</h2><div class="wrap"><table>
+<tr><th>Stage</th><th>p95 ms</th><th>Error rate</th><th>Chaos error rate</th><th>Lost writes</th><th>Erosion</th><th>Verbosity</th><th>LOC</th><th>Wall s</th><th>Tokens in</th><th>Tokens out</th><th>USD</th><th>Agent</th></tr>
+{% for st in r.stages %}{% set l = st.load or {} %}{% set q = st.static or {} %}{% set c = st.cost or {} %}<tr><td>{{ "%02d"|format(st.stage) }}</td>
+<td>{{ l.p95_ms if l.p95_ms is defined else "–" }}</td><td>{{ l.error_rate if l.error_rate is defined else "–" }}</td><td>{{ l.chaos_error_rate if l.chaos_error_rate is defined else "–" }}</td><td>{{ l.lost_writes if l.lost_writes is defined else "–" }}</td>
+<td>{{ q.erosion if q.erosion is defined else "–" }}</td><td>{{ q.verbosity if q.verbosity is defined else "–" }}</td><td>{{ q.loc if q.loc is defined else "–" }}</td>
+<td>{{ c.wall_seconds if c.wall_seconds is defined else "–" }}</td><td>{{ c.tokens_in if c.tokens_in is defined else "–" }}</td><td>{{ c.tokens_out if c.tokens_out is defined else "–" }}</td><td>{{ c.usd if c.usd is defined else "–" }}</td>
+<td>{{ st.agent.stopped or "–" }}</td></tr>{% endfor %}
+</table></div>
+
+<h2>Details</h2>
+{% for st in r.stages %}<details><summary>Stage {{ "%02d"|format(st.stage) }}: <span class="{{ st.verdict }}">{{ st.verdict }}</span></summary>
+<table><tr><th>#</th><th>Step</th><th>Status</th><th>Seconds</th><th>Message</th></tr>
+{% for e in st.steps %}<tr><td>{{ e.step }}</td><td>{{ e.name }}</td><td class="{{ 'fail' if e.status == 'failed' else ('warn' if e.status in ('unavailable','skipped') else '') }}">{{ e.status }}</td><td>{{ e.seconds if e.seconds is not none else "" }}</td><td>{{ (e.message or "")[:300] }}</td></tr>{% endfor %}
+</table>
+{% if st.fallbacks %}<p class="warn">Stand-ins used: {{ st.fallbacks|join("; ") }}</p>{% endif %}
+{% for s, v in st.suites.items() if v.failures %}<p><b>{{ s }} failures:</b> {% for f in v.failures %}<code>{{ f }}</code> {% endfor %}</p>{% endfor %}
+{% if st.agent.message %}<p class="muted">Agent: {{ st.agent.message }}</p>{% endif %}
+</details>{% endfor %}
+<p class="muted">Generated by <code>theseus report</code>.</p>
+</main></body></html>
+"""
+
+
+def write_report(run_dir: Path) -> tuple[Path, Path]:
+    run_dir = Path(run_dir)
+    r = build(run_dir)
+    pj = run_dir / "report.json"
+    pj.write_text(json.dumps(r, indent=2) + "\n")
+    env = jinja2.Environment(autoescape=True, undefined=jinja2.ChainableUndefined)
+    html = env.from_string(TEMPLATE).render(r=r, suites=SUITES)
+    ph = run_dir / "report.html"
+    ph.write_text(html)
+    return pj, ph

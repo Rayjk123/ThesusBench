@@ -1,0 +1,204 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "theseus/agent-profile.schema.json",
+  "title": "Agent profile (theseus/agents/profiles/<name>.yaml)",
+  "type": "object",
+  "required": [
+    "name",
+    "install",
+    "command",
+    "model_api",
+    "credentials"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "name": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*$"
+    },
+    "description": {
+      "type": "string"
+    },
+    "install": {
+      "description": "Baked into the agent image (docker/agent/Dockerfile). Pin versions for published runs.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "npm": {
+          "$ref": "#/$defs/strings"
+        },
+        "pip": {
+          "$ref": "#/$defs/strings"
+        }
+      }
+    },
+    "command": {
+      "description": "argv run in the agent container, in /work. Placeholders: {prompt}, {model}.",
+      "$ref": "#/$defs/argv"
+    },
+    "model": {
+      "type": "string",
+      "description": "Default model; `theseus run --model` overrides it."
+    },
+    "env": {
+      "description": "Extra environment for the agent container (never a credential).",
+      "$ref": "#/$defs/env"
+    },
+    "model_api": {
+      "type": "object",
+      "required": [
+        "provider",
+        "host",
+        "base_url_env",
+        "placeholder_env"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "provider": {
+          "enum": [
+            "anthropic",
+            "openai"
+          ]
+        },
+        "host": {
+          "type": "string",
+          "description": "The proxy's only upstream (https)."
+        },
+        "base_url_env": {
+          "type": "string",
+          "description": "Set to http://model-proxy:8090 + base_url_path."
+        },
+        "base_url_path": {
+          "type": "string",
+          "default": ""
+        },
+        "placeholder_env": {
+          "$ref": "#/$defs/env"
+        }
+      }
+    },
+    "credentials": {
+      "description": "Read from the harness environment (then <harness>/.env) in order; the first one set wins.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": [
+          "env",
+          "kind"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "env": {
+            "type": "string",
+            "pattern": "^[A-Z_][A-Z0-9_]*$"
+          },
+          "kind": {
+            "enum": [
+              "api_key",
+              "subscription_token"
+            ]
+          },
+          "placeholder_env": {
+            "description": "Overrides model_api.placeholder_env when this credential is the one in use.",
+            "$ref": "#/$defs/env"
+          }
+        }
+      }
+    },
+    "usage_parser": {
+      "description": "Reads cost from the transcript in host mode (no proxy there).",
+      "enum": [
+        "claude_stream_json",
+        "codex_json",
+        "none"
+      ]
+    },
+    "host": {
+      "description": "Host mode (--unsandboxed): how to keep the tester's own setup out of the run.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "extra_args": {
+          "$ref": "#/$defs/argv"
+        },
+        "env": {
+          "description": "Placeholders: {config_dir} (a fresh empty dir per stage), {home}.",
+          "$ref": "#/$defs/env"
+        },
+        "unset_env": {
+          "$ref": "#/$defs/strings"
+        },
+        "command": {
+          "description": "argv for host mode instead of `command` (extra_args are not added to it).",
+          "$ref": "#/$defs/argv"
+        }
+      }
+    },
+    "resources": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "cpus": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "memory": {
+          "type": "string",
+          "pattern": "^[0-9]+[mg]$"
+        },
+        "pids": {
+          "type": "integer",
+          "minimum": 64
+        }
+      }
+    },
+    "check": {
+      "description": "`theseus agent check`: a tiny prompt run in the agent image through the proxy.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "command"
+      ],
+      "properties": {
+        "command": {
+          "$ref": "#/$defs/argv"
+        },
+        "model": {
+          "type": "string"
+        }
+      }
+    }
+  },
+  "$defs": {
+    "strings": {
+      "oneOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      ]
+    },
+    "argv": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "string"
+      }
+    },
+    "env": {
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+      },
+      "additionalProperties": {
+        "type": "string"
+      }
+    }
+  }
+}

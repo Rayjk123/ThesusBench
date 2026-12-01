@@ -1,0 +1,86 @@
+"""The harness's own part of the agent's INFRA.md (CONTRACTS.md sections 2, 3 and 6).
+The pack's packs/<pack>/INFRA.md fragment is appended after it."""
+from __future__ import annotations
+
+from pathlib import Path
+
+from theseus.env.endpoints import APP_ENV, BUILD_ENV
+
+HARNESS_INFRA = """# INFRA.md: how your service is built and run
+
+This file is maintained by the harness. Don't edit it; it is replaced at every stage.
+
+## What your repository must provide
+
+- A `Dockerfile` at the repository root. The app is Python or Node (any framework).
+- The container serves HTTP on port `$PORT` (8000) and answers `GET /healthz` with
+  `200 {{"status":"ok"}}` once it is ready.
+- On start the container brings its own database schema up to date. Two replicas start at the
+  same time, so migrations must be safe to run concurrently (for example, take a lock).
+- Keep no state in process memory that another request depends on: two replicas run behind
+  a load balancer and any request can land on either.
+
+## Environment your app receives
+
+| Variable | Value |
+|---|---|
+{app_env}
+
+Services: PostgreSQL 16 (`postgres:5432`, db/user/password `app`), MongoDB 7 (`mongo:27017`,
+db `app`), and the clock service (`GET $CLOCK_URL/now` returns
+`{{"now": "2026-01-05T09:30:00.000Z", "epoch_ms": 1767605400000}}`). Use the clock service for the
+current time, never the system clock.
+
+## Building
+
+Builds have no network access except the package proxy (npm and PyPI). These are passed as
+build arguments, and a Dockerfile only sees a build argument it declares, so declare them
+before your install step:
+
+```dockerfile
+{build_args}
+```
+
+| Build argument | Value |
+|---|---|
+{build_env}
+
+Builds use Docker's classic builder: BuildKit-only syntax (`RUN --mount`, heredocs) isn't
+supported. Base images (`FROM python:3.12-slim`, `FROM node:22-slim`, ...) are pulled normally.
+
+## Your working stack and the control API
+
+You have your own deployment of two replicas behind a load balancer, with the same services.
+Drive it through the control API at `http://control-api:7100`:
+
+| Call | Does |
+|---|---|
+| `POST /deploy` | Builds your repository's working tree and rolls both replicas. Returns build logs and the health result. |
+| `GET /status` | Replica states, image, last deploy result |
+| `GET /logs?service=app-1&tail=500` | Container logs (`app-1`, `app-2`, `lb`, `postgres`, `mongo`, `build`) |
+| `POST /restart` | Restarts the replicas without rebuilding |
+| `POST /reset-data` | Empties your working stack's databases |
+
+Your deployed service answers at `http://lb:8080` (each replica at `http://app-1:8000`,
+`http://app-2:8000`). You can install packages in your own environment through the same
+proxy (`$PIP_INDEX_URL`, `$NPM_CONFIG_REGISTRY` are set). There is no other network access.
+"""
+
+
+def harness_infra() -> str:
+    app_env = "\n".join(f"| `{k}` | `{v}` |" for k, v in APP_ENV.items())
+    build_env = "\n".join(f"| `{k}` | `{v}` |" for k, v in BUILD_ENV.items())
+    build_args = "\n".join(f"ARG {k}" for k in BUILD_ENV)
+    return HARNESS_INFRA.format(app_env=app_env, build_env=build_env, build_args=build_args)
+
+
+def infra_md(pack_root: Path) -> str:
+    text = harness_infra()
+    frag = Path(pack_root) / "INFRA.md"
+    if frag.exists():
+        body = frag.read_text()
+        # drop a leading HTML comment (a note for pack authors)
+        if body.lstrip().startswith("<!--") and "-->" in body:
+            body = body.split("-->", 1)[1]
+        text = text.rstrip() + "\n\n" + body.strip() + "\n"
+    return text
