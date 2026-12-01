@@ -1,0 +1,27 @@
+name: codex
+description: OpenAI Codex CLI, headless exec mode. API keys only (ChatGPT sign-in uses another backend).
+install: { npm: "@openai/codex@0.171.0" }
+# exec: headless; --json: JSONL events (the transcript); the container is the sandbox, so
+# Codex's own sandbox and approvals are off. --skip-git-repo-check is harmless (the repo is git).
+command: ["codex", "exec", "--json", "--skip-git-repo-check", "--dangerously-bypass-approvals-and-sandbox",
+          "-m", "{model}", "{prompt}"]
+model: gpt-5.3-codex
+env:
+  CODEX_HOME: /home/agent/.codex
+model_api:
+  provider: openai
+  host: api.openai.com
+  base_url_env: OPENAI_BASE_URL
+  base_url_path: /v1
+  placeholder_env: { OPENAI_API_KEY: "theseus-proxy" }
+credentials:
+  - { env: OPENAI_API_KEY, kind: api_key }
+usage_parser: codex_json
+host:
+  extra_args: ["--ignore-user-config", "--ignore-rules"]
+  env: { CODEX_HOME: "{config_dir}" }
+  unset_env: [OPENAI_BASE_URL]
+resources: { cpus: 2, memory: 4g, pids: 2048 }
+check:
+  command: ["codex", "exec", "--json", "--skip-git-repo-check", "-m", "{model}", "Reply with exactly the word OK."]
+  model: gpt-6-luna

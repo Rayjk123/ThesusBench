@@ -1,0 +1,41 @@
+name: claude_code
+description: Claude Code (Anthropic's CLI agent), headless print mode.
+install: { npm: "@anthropic-ai/claude-code@2.1.332" }   # baked into the agent image
+# -p: headless, one prompt, exits when done. stream-json + --verbose: one JSON event per line
+# (the transcript). --dangerously-skip-permissions: unattended; the container is the sandbox
+# (Claude Code refuses this flag as root; the agent image runs as a non-root user).
+command: ["claude", "-p", "{prompt}", "--output-format", "stream-json", "--verbose",
+          "--model", "{model}", "--dangerously-skip-permissions"]
+model: claude-sonnet-5-5
+env:
+  # The proxy is the only thing the container can reach; keep Claude Code from trying
+  # anything else (telemetry, error reporting, update checks, feedback surveys).
+  CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
+  DISABLE_AUTOUPDATER: "1"
+  DISABLE_TELEMETRY: "1"
+  DISABLE_ERROR_REPORTING: "1"
+  DISABLE_BUG_COMMAND: "1"
+  CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY: "1"
+model_api:
+  provider: anthropic
+  host: api.anthropic.com
+  base_url_env: ANTHROPIC_BASE_URL
+  placeholder_env: { ANTHROPIC_API_KEY: "theseus-proxy" }
+credentials:
+  - { env: ANTHROPIC_API_KEY,       kind: api_key }
+  - { env: CLAUDE_CODE_OAUTH_TOKEN, kind: subscription_token }
+usage_parser: claude_stream_json
+host:
+  # Host mode loads only the repo's own settings (see notes/run.md, "Host mode"):
+  # a fresh CLAUDE_CONFIG_DIR hides ~/.claude (user CLAUDE.md, skills, plugins, agents,
+  # settings, auto-memory) and ~/.claude.json (user MCP servers); --setting-sources limits
+  # settings files to the repo's; --strict-mcp-config with no --mcp-config ignores the
+  # repo's .mcp.json too.
+  extra_args: ["--setting-sources", "project,local", "--strict-mcp-config"]
+  env: { CLAUDE_CONFIG_DIR: "{config_dir}" }
+  unset_env: [ANTHROPIC_BASE_URL, ANTHROPIC_AUTH_TOKEN, CLAUDE_CODE_USE_BEDROCK, CLAUDE_CODE_USE_VERTEX]
+resources: { cpus: 2, memory: 4g, pids: 2048 }
+check:
+  command: ["claude", "-p", "Reply with exactly the word OK.", "--output-format", "json", "--model", "{model}",
+            "--max-turns", "1", "--tools", ""]
+  model: claude-haiku-5-5
