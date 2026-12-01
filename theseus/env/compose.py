@@ -47,6 +47,7 @@ GW_PORTS = {
 
 REPLICA_CPUS = 1.0
 REPLICA_MEM = "512m"
+SERVICE_CPUS = 1.0   # postgres and mongo (CONTRACTS.md section 2)
 
 
 def free_port() -> int:
@@ -258,6 +259,9 @@ def compose_dict(spec: StackSpec, conf_dir: Path) -> dict:
         "image": POSTGRES_IMAGE,
         "environment": {"POSTGRES_USER": "app", "POSTGRES_PASSWORD": "app", "POSTGRES_DB": "app"},
         "volumes": ["pgdata:/var/lib/postgresql/data"],
+        # Services get one CPU like each replica. Uncapped, Postgres on a fast host sorts
+        # 100k rows in ~5-8 ms, which hides a missing index from the load test.
+        "cpus": SERVICE_CPUS,
         "healthcheck": {"test": ["CMD-SHELL", "pg_isready -U app -d app -h 127.0.0.1"],
                         "interval": "1s", "timeout": "3s", "retries": 60},
         "restart": "unless-stopped",
@@ -267,6 +271,7 @@ def compose_dict(spec: StackSpec, conf_dir: Path) -> dict:
         "image": MONGO_IMAGE,
         "command": ["mongod", "--bind_ip_all", "--wiredTigerCacheSizeGB", "0.25", "--quiet"],
         "volumes": ["mongodata:/data/db"],
+        "cpus": SERVICE_CPUS,
         "healthcheck": {"test": ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"],
                         "interval": "1s", "timeout": "5s", "retries": 90},
         "restart": "unless-stopped",
