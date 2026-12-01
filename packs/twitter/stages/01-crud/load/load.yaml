@@ -1,0 +1,21 @@
+# Stage 1 load (Twitter tab, stage 1 "Load and chaos"). Read by theseus.load.
+# The mix's weights go to the script as MIX; ops are defined in /lib/theseus.js.
+# Stage 1 has no list endpoint, so k6 setup() creates a read pool of `pool` messages through
+# the API; GET and PATCH pick from it, DELETE only removes messages this run created.
+script: mixed.js
+rate: 200            # requests per second, constant-arrival-rate
+duration: 120s
+warmup: 15s          # excluded from thresholds
+pool: 1000
+mix: {get: 70, post: 20, patch: 5, delete: 5}
+thresholds:
+  p95_ms: 100
+  error_rate: 0.001
+chaos:
+  - at: 60s
+    action: kill_replica
+    target: app-1
+    restore_after: 20s
+thresholds_during_chaos:
+  error_rate: 0.01
+lost_writes: check   # every acknowledged create must read back afterwards
