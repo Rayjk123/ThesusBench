@@ -105,6 +105,15 @@ def _down(ctx: Ctx, stack: str) -> None:
         ctx.live_stacks.discard(stack)
 
 
+def running_projects() -> list[str]:
+    """Compose projects with running containers on this Docker host (contention record:
+    load numbers measured while other stacks run share the same CPUs)."""
+    from theseus.env import dockercli as d
+
+    p = d.run(["ps", "--format", '{{.Label "com.docker.compose.project"}}'], check=False, timeout=30)
+    return sorted({x for x in p.stdout.split() if x})
+
+
 def _build(ctx: Ctx, src: Path, tag: str, log_path: Path) -> str:
     with ctx.lock:
         ctx.images.add(tag)
@@ -276,7 +285,9 @@ def load_mutant_job(ctx: Ctx, m: Mutant) -> dict[str, Any]:
         seeded = None
         for s in range(1, n + 1):           # the same top-ups a run makes before this stage's load
             seeded = ctx.steps.seed(stack, pack.stage(s).dir, d / "seed")
+        busy = running_projects()
         r = ctx.steps.load(stack, pack.stage(n).dir, d / "load")
+        busy = sorted(set(busy) | set(running_projects()))
     finally:
         _down(ctx, stack)
     if r is None:
@@ -284,6 +295,7 @@ def load_mutant_job(ctx: Ctx, m: Mutant) -> dict[str, Any]:
     caught = (not r.thresholds_met) or r.lost_writes > 0
     return {"caught": caught, "thresholds_met": r.thresholds_met, "load": r.as_results(),
             "checks": (r.extra or {}).get("checks"), "seed_total": seeded.total if seeded else None,
+            "concurrent_projects": [b for b in busy if b != stack],
             "result": str(d / "load" / "result.json")}
 
 
@@ -348,6 +360,24 @@ def validate_pack(cfg: ValidateConfig, steps: Steps | None = None) -> dict[str, 
     report: dict[str, Any] = {"pack": pack.id, "stages": cfg.stages, "repeat": cfg.repeat, "run_id": cfg.run_id,
                               "started": time.time(), "headroom_required": cfg.headroom, "reference": [],
                               "flake": None, "mutants": [], "errors": []}
+    # Contention timeline: other compose projects running on the host, every 30 s, so load
+    # numbers can be read against what else was running.
+    report["host_projects"] = []
+    stop_sampler = threading.Event()
+
+    def sample() -> None:
+        last = None
+        while not stop_sampler.is_set():
+            try:
+                cur = running_projects()
+                if cur != last:
+                    report["host_projects"].append({"ts": time.time(), "t": time.strftime("%H:%M:%S"),
+                                                    "projects": cur})
+                    last = cur
+            except Exception:  # noqa: BLE001
+                pass
+            stop_sampler.wait(30)
+    threading.Thread(target=sample, daemon=True).start()
     old_term = signal.getsignal(signal.SIGTERM)
     if threading.current_thread() is threading.main_thread():
         signal.signal(signal.SIGTERM, _on_sigterm)
@@ -356,6 +386,7 @@ def validate_pack(cfg: ValidateConfig, steps: Steps | None = None) -> dict[str, 
         run_dir = cfg.reference_run.resolve() if cfg.reference_run else None
         if run_dir is None and not cfg.skip_reference:
             log(f"reference run {cfg.run_id}-ref, stages {cfg.stages}")
+            report["reference_concurrent_projects"] = running_projects()
             ctx.ran_reference = True
             run_dir = reference_run(ctx, f"{cfg.run_id}-ref")
         report["reference_run"] = str(run_dir) if run_dir else None
@@ -434,6 +465,7 @@ def validate_pack(cfg: ValidateConfig, steps: Steps | None = None) -> dict[str, 
             _remove_images(ctx)
         if threading.current_thread() is threading.main_thread():
             signal.signal(signal.SIGTERM, old_term)
+        stop_sampler.set()
         report["finished"] = time.time()
         summarize(report)
         write_reports(report, out)
