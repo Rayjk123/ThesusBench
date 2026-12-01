@@ -101,22 +101,8 @@ def _down(ctx: Ctx, stack: str) -> None:
         ctx.steps.down(stack)
     except Exception as e:  # noqa: BLE001
         ctx.log(f"down {stack}: {type(e).__name__}: {e}")
-    _remove_strays(stack)
     with ctx.lock:
         ctx.live_stacks.discard(stack)
-
-
-def _remove_strays(stack: str) -> None:
-    """k6 containers are not in the stack's compose project; remove any left behind."""
-    from theseus.env import dockercli as d
-
-    try:
-        p = d.run(["ps", "-aq", "--filter", f"label=theseus.stack={stack}"], check=False, timeout=30)
-        ids = p.stdout.split()
-        if ids:
-            d.run(["rm", "-f", *ids], check=False, timeout=60)
-    except Exception:  # noqa: BLE001
-        pass
 
 
 def _build(ctx: Ctx, src: Path, tag: str, log_path: Path) -> str:
@@ -166,8 +152,6 @@ def reference_run(ctx: Ctx, rid: str) -> Path:
     try:
         o.run()
     finally:
-        for s in (o.prod, o.clean, o.working):
-            _remove_strays(s)
         with ctx.lock:
             ctx.live_stacks.difference_update({o.prod, o.clean})
     return o.dir
