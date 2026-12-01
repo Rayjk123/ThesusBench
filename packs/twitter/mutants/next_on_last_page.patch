@@ -1,6 +1,6 @@
 --- a/app.py
 +++ b/app.py
-@@ -356,7 +356,7 @@
+@@ -382,7 +382,7 @@
      limit = parse_query_int(request, "limit", 1, 100, 50)
      offset = parse_query_int(request, "offset", 0, MAX_OFFSET, 0)
      items, total = await run_in_threadpool(db_list, limit, offset)
