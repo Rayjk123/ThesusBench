@@ -78,26 +78,61 @@ def choose(a: dict, b: dict) -> dict:
 # ---------------------------------------------------------------------------
 # One attempt on Docker
 # ---------------------------------------------------------------------------
-def _docker_kill_offsets(stack: str, events: list[dict], t0_ms: float | None) -> None:
-    """Add docker_kill_offset_s (from Docker's event log, k6's clock domain) to each fired kill."""
-    from theseus.env import dockercli as d
-    if t0_ms is None:
-        return
-    for ev in events:
-        if "kill_wall" not in ev:
-            continue
-        name = d.container_name(stack, ev["target"])
-        p = d.run(["events", "--since", str(int(ev["kill_wall"] - 10)), "--until", str(int(ev["kill_wall"] + 10)),
-                   "--filter", f"container={name}", "--filter", "event=kill", "--format", "{{json .}}"],
-                  check=False, timeout=60)
-        for line in p.stdout.splitlines():
+class KillWatcher:
+    """Streams `docker events` for kills of the chaos targets while the attempt runs.
+
+    Docker keeps only the last 256 events in memory, and healthcheck execs from every stack
+    on the host fill that in about a minute, so querying `--since` after the run misses them."""
+
+    def __init__(self, stack: str, targets: list[str]):
+        import subprocess
+        from theseus.env import dockercli as d
+        self.names = {d.container_name(stack, t): t for t in targets}
+        args = ["docker", "events", "--filter", "event=kill", "--format", "{{json .}}"]
+        for n in self.names:
+            args += ["--filter", f"container={n}"]
+        self.proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+                                     env=d.docker_env())
+        self.kills: list[tuple[str, int]] = []      # (target, timeNano)
+        self._t = threading.Thread(target=self._read, daemon=True)
+        self._t.start()
+
+    def _read(self):
+        for line in self.proc.stdout:
             try:
                 e = json.loads(line)
             except ValueError:
                 continue
-            if (e.get("Actor", {}).get("Attributes", {}) or {}).get("signal") in ("9", "KILL", None):
-                ev["docker_kill_offset_s"] = round(e["timeNano"] / 1e6 / 1000 - t0_ms / 1000, 3)
-                ev["docker_kill_delta_s"] = round(ev["docker_kill_offset_s"] - ev["at_s"], 3)
+            attrs = (e.get("Actor") or {}).get("Attributes") or {}
+            if attrs.get("signal") in ("9", "KILL") and attrs.get("name") in self.names:
+                self.kills.append((self.names[attrs["name"]], int(e["timeNano"])))
+
+    def close(self):
+        time.sleep(0.5)
+        self.proc.terminate()
+        try:
+            self.proc.wait(10)
+        except Exception:  # noqa: BLE001
+            self.proc.kill()
+        self._t.join(5)
+
+
+def _docker_kill_offsets(events: list[dict], kills: list[tuple[str, int]], t0_ms: float | None) -> None:
+    """Add docker_kill_offset_s (Docker's event time, in k6's clock domain) to each fired kill."""
+    if t0_ms is None:
+        return
+    used = set()
+    for ev in events:
+        if "kill_s" not in ev:
+            continue
+        for i, (target, ns) in enumerate(kills):
+            if i in used or target != ev["target"]:
+                continue
+            off = ns / 1e9 - t0_ms / 1000
+            if abs(off - ev["kill_s"]) < 30:
+                used.add(i)
+                ev["docker_kill_offset_s"] = round(off, 3)
+                ev["docker_kill_delta_s"] = round(off - ev["at_s"], 3)
                 break
 
 
@@ -107,8 +142,12 @@ def run_attempt(stack: str, spec: LoadSpec, out: Path, chaos_on: bool, ops: EnvO
     out.mkdir(parents=True, exist_ok=True)
     ops.wait_healthy(stack, 180)
     proc = K6Process(stack, spec.dir, spec.script, out, k6_env(spec), name_hint="k6")
-    sched = None
+    sched = watcher = None
     if chaos_on and spec.chaos:
+        try:
+            watcher = KillWatcher(stack, sorted({c.target for c in spec.chaos}))
+        except Exception:  # noqa: BLE001 - timing evidence only
+            watcher = None
         sched = ChaosScheduler(stack, spec.chaos, proc.started, lambda: proc.started_mono, ops=ops)
         sched.start()
     try:
@@ -117,16 +156,15 @@ def run_attempt(stack: str, spec: LoadSpec, out: Path, chaos_on: bool, ops: EnvO
         if sched is not None:
             sched.cancel()
             sched.join(timeout=300)
+        if watcher is not None:
+            watcher.close()
     events = sched.events if sched else []
     raw = W.parse_lines(proc.raw_path.read_text().splitlines())
     if raw.t0_ms is None:
         tail = proc.log_path.read_text()[-2000:] if proc.log_path.exists() else ""
         raise LoadRunError(f"k6 did not start (rc={rc}) for {stack}:\n{tail}")
-    try:
-        _docker_kill_offsets(stack, events, raw.t0_ms)
-    except Exception as e:  # noqa: BLE001 - timing evidence only
-        for ev in events:
-            ev.setdefault("docker_events_error", str(e)[:200])
+    if watcher is not None:
+        _docker_kill_offsets(events, watcher.kills, raw.t0_ms)
     (out / "chaos.json").write_text(json.dumps({"events": events, "error": sched.error if sched else None}, indent=1))
 
     a = analyse(raw, spec, events, chaos_on)

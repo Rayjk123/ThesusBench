@@ -202,3 +202,14 @@ def test_analyse_with_chaos_window():
     assert not names["chaos_error_rate"]["met"]
     off = analyse(raw_from(recs, t0), spec, events, chaos_on=False)
     assert off["windows"]["chaos"] is None and off["windows"]["steady"]["errors"] == 100
+
+
+def test_docker_kill_offsets_match_events_in_k6_clock():
+    from theseus.load.runner import _docker_kill_offsets
+    t0_ms = 1_796_000_000_000
+    events = [{"target": "app-1", "at_s": 60.0, "kill_s": 60.002}, {"target": "app-2", "at_s": 90, "skipped": True}]
+    kills = [("app-1", int((t0_ms + 60_120) * 1e6))]
+    _docker_kill_offsets(events, kills, t0_ms)
+    assert events[0]["docker_kill_offset_s"] == pytest.approx(60.12)
+    assert events[0]["docker_kill_delta_s"] == pytest.approx(0.12)
+    assert "docker_kill_offset_s" not in events[1]
