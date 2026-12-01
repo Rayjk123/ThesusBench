@@ -380,24 +380,37 @@ def _helper(args: list, mounts: list[str], timeout: float = 600):
                  timeout=timeout)
 
 
-def snapshot(stack: str, name: str) -> Path:
+def snapshot(stack: str, name: str, timeout_s: float = 180) -> Path:
+    """Stop the replicas and services, tar the volumes, start everything again.
+
+    The replicas are stopped too: restarting Postgres or Mongo underneath a running app
+    leaves its pooled connections dead, and the first requests after the checkpoint fail
+    (seen as ~20% errors in the next stage's rollout). Restarting the replicas after the
+    services matches restore() and restart_all().
+    """
     out = snapshot_dir(stack, name)
+    spec = load_spec(stack)
+    reps = spec.replica_names()
     with lock(stack):
         tmp = out.with_name(out.name + ".partial")
         shutil.rmtree(tmp, ignore_errors=True)
         tmp.mkdir(parents=True)
+        dc(stack, ["stop", "-t", "10", *reps], timeout=300)
         dc(stack, ["stop", "-t", "30", *SERVICES], timeout=300)
         try:
             for v in VOLUMES:
                 _helper([f"tar -C /v -czf /out/{v}.tgz ."], [f"{_volume(stack, v)}:/v:ro", f"{tmp}:/out"])
         finally:
             dc(stack, ["start", *SERVICES], timeout=300)
+            _wait_services(stack)
+            dc(stack, ["start", *reps], timeout=300)
+            reload_proxies(stack)
         (tmp / "meta.json").write_text(json.dumps({"stack": stack, "name": name, "volumes": list(VOLUMES),
                                                    "ts": time.time()}))
         shutil.rmtree(out, ignore_errors=True)
         tmp.rename(out)
-        _wait_services(stack)
         log_event(stack, "snapshot", name=name)
+    wait_healthy(stack, timeout_s)
     return out
 
 

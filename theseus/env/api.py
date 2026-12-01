@@ -52,7 +52,7 @@ def wait_healthy(stack: str, timeout_s: float = 120) -> None:
 
 
 def snapshot(stack: str, name: str) -> Path:
-    """Stop the services, tar their named volumes, then start them again. Returns the tarball dir."""
+    """Stop the replicas and services, tar the volumes, start everything and wait until healthy. Returns the tarball dir."""
     return _s.snapshot(stack, name)
 
 
