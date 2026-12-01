@@ -3,7 +3,8 @@
 These are the interfaces the harness's parts depend on. Change them only on purpose,
 in the same commit as the code that follows them. Revision 2 (2026-11-30) applied the
 changes the env, grader and content build sessions proposed. Revision 3 (2026-11-30)
-adds sections 10–13 for the data, load and run build sessions.
+adds sections 10–13 for the data, load and run build sessions. Revision 4 (2026-11-30)
+applies what those sessions proposed after building them.
 
 The full spec is the Claude Doc "TheseusBench — Spec"
 (https://claude.ai/artifact/HJj4SKDCPHV6Tm5ZzrGnoP). It has three tabs: the main
@@ -50,7 +51,8 @@ Inside a stack's network:
 
 The stack network is Docker `internal: true`: no route out, and no route to the host
 (`host.docker.internal`). Only the gateway is on a second network, and it publishes
-ports bound to `127.0.0.1`. The LB and gateway send `server_tokens off` and pass the
+ports bound to `127.0.0.1`. Each replica, Postgres and Mongo is capped at one CPU
+(`cpus: 1`), so load results don't depend on the host's core count. The LB and gateway send `server_tokens off` and pass the
 app's own `Server` header through unchanged. The LB accepts bodies up to 10 MB, so the
 app (not nginx) answers oversized requests.
 
@@ -254,7 +256,19 @@ ledger. The harness appends them to the ledger; `write.py` never touches the fil
 **Rollout.** `rollout()` runs lifecycle step 7: background traffic from
 `theseus.load.api.background()` at 10% of the previous stage's load rate, a rolling
 deploy, then the traffic is stopped and its error rate recorded. Without a previous
-stage's load spec there's no background traffic.
+stage's load spec there's no background traffic. `rollout()` gets `out_dir =
+stages/NN` and writes `rollout.json` there, including `traffic`: `background`, `none`
+(no load spec) or `unavailable`, so "0 errors" can be told apart from "no traffic". The
+orchestrator adds its own fields to that file.
+
+**Expected statuses.** Background traffic counts as an error any status other than the
+one expected for that request (201 for a create, 200 for a read, edit or list, 204 for a
+delete), and any connection failure.
+
+**Seed count.** The seeder keeps its count in `runs/<stack>/seed_state.json`. The
+orchestrator copies it into `checkpoints/NN/` and back on a restore or forked start.
+Nothing else may write to production while it seeds, because the clock is frozen in the
+past during seeding.
 
 ## 11. Load and chaos (`theseus/load/api.py`)
 
@@ -263,7 +277,19 @@ Signatures are in `theseus/load/api.py`. `run()` is lifecycle step 10 and return
 container on the stack's app network (`<stack>_default`), pinned to 1 CPU, and reaches
 the app at `http://lb:8080`. The chaos scheduler runs in the calling process and uses
 `theseus.env.api` (`kill_replica`, `start_replica`, `wait_healthy`). Raw per-request
-logs and the k6 summary go under `out_dir`.
+logs and the k6 summary go under `out_dir` (`runs/<run>/stages/NN/load`):
+`attempt-N/raw.jsonl` (one JSON line per request), `attempt-N/summary.json`,
+`chaos.json`, and `result.json` for the attempt that counts.
+
+- `load.yaml` adds, beyond the build spec: `pool` (messages created in k6 `setup()` for
+  reads, since stage 1 has no list endpoint), `mix` (request shares), `thresholds.p95_of`
+  (which requests the p95 is taken over; the list for stages 2 and 3) and a top-level
+  `thresholds_during_chaos`.
+- `LoadResult.p95_ms` is the steady-window p95 over the `p95_of` requests.
+- The chaos window runs from the kill until the replica is healthy again, plus 2 s.
+- Iterations k6 drops because the app is too slow count as errors in their window.
+- Load and background traffic only read, edit or delete ids they created in the same
+  run. Production holds ledger records that must never be touched.
 
 ## 12. Agents (`theseus/agents/api.py`)
 
@@ -280,6 +306,12 @@ Signatures are in `theseus/agents/api.py`. A profile is
   is set in the harness's own environment, the harness reads
   `<repo root of the harness>/.env`. It is never written to the run directory, logged
   or put in an error message.
+- The credential reaches the proxy through a tmpfs file written over `docker exec -i`
+  on stdin, never `-e`: `docker inspect` shows environment values.
+- The model is the profile's default, overridden by `THESEUS_AGENT_MODEL` (set by
+  `theseus run --model`).
+- When the budget is spent the proxy answers `403 permission_error`. Claude Code treats a
+  403 as an auth failure and exits at once; a 429 would make it retry.
 - The proxy writes `meter.jsonl` (one line per model request: ts, model, input,
   output, cache_read, cache_write tokens, usd, status) in the stage's agent dir.
 - `run_agent()` returns once the agent stops, its budget runs out or its time is up.
@@ -296,10 +328,16 @@ runs/<run>/
   stages/NN/agent/          # transcript, meter.jsonl, agent.json (AgentResult)
   stages/NN/grade/          # theseus grade --work-dir
   stages/NN/load/           # k6 summary and raw logs
-  stages/NN/rollout.json    # RolloutResult
-  checkpoints/NN/           # production volume tarballs
+  stages/NN/rollout.json    # RolloutResult plus `traffic` and the orchestrator's fields
+  stages/NN/steps.json      # status of each lifecycle step
+  checkpoints/NN/           # production volume tarballs, ledger.jsonl, seed_state.json
   report.html, report.json
 ```
+
+Reference checkpoints are cached in
+`runs/_refcheckpoints/<pack>/<NN>-<digest>/{seeded,unseeded}/`, where the digest hashes
+`reference/01..NN`. A `--agent reference` run whose stages have all passed fills it, and
+`--from N` restores stage N-1 from it (`--build-reference` makes it if missing).
 
 Stacks are named `<run>-production`, `<run>-working` and `<run>-clean`. CLI:
 `theseus run <pack> --stages 1-3 --agent <name> [--from N] [--keep-going]
