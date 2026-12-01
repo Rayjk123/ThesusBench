@@ -8,7 +8,8 @@ from pathlib import Path
 
 import typer
 
-app = typer.Typer(no_args_is_help=True, add_completion=False)
+app = typer.Typer(no_args_is_help=True, add_completion=False,
+                  context_settings={"allow_interspersed_args": True})
 
 
 def parse_stages(spec: str) -> list[int]:

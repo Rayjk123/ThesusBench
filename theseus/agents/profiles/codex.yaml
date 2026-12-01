@@ -6,8 +6,6 @@ install: { npm: "@openai/codex@0.171.0" }
 command: ["codex", "exec", "--json", "--skip-git-repo-check", "--dangerously-bypass-approvals-and-sandbox",
           "-m", "{model}", "{prompt}"]
 model: gpt-5.3-codex
-env:
-  CODEX_HOME: /home/agent/.codex
 model_api:
   provider: openai
   host: api.openai.com
