@@ -14,6 +14,7 @@ what we want.
 from __future__ import annotations
 
 import json
+import os
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -72,6 +73,8 @@ def start(name: str, agent_network: str, profile: dict[str, Any], cred: Credenti
         "PRICES_JSON": json.dumps(load_prices(api["provider"])),
         "OUT_DIR": "/out",
     }
+    if "THESEUS_PROXY_OAUTH_BETA" in os.environ:   # experiments only: which beta value OAuth needs
+        env["OAUTH_BETA"] = os.environ["THESEUS_PROXY_OAUTH_BETA"]
     if budget_tokens is not None:
         env["BUDGET_TOKENS"] = str(int(budget_tokens))
     if budget_usd is not None:

@@ -5,7 +5,8 @@ import typer
 
 app = typer.Typer(no_args_is_help=True)
 
-for _mod, _name in (("theseus.cli.env", "env"), ("theseus.cli.grade", "grade")):
+for _mod, _name in (("theseus.cli.env", "env"), ("theseus.cli.grade", "grade"), ("theseus.cli.run", "run"),
+                     ("theseus.cli.report", "report"), ("theseus.cli.agent", "agent")):
     try:
         _m = importlib.import_module(_mod)
     except ModuleNotFoundError:

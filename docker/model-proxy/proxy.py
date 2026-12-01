@@ -83,7 +83,7 @@ class Config:
             budget_usd=float(bu) if bu else None,
             out_dir=Path(e.get("OUT_DIR", "/out")),
             allowed_prefixes=tuple(p for p in e.get("ALLOWED_PREFIXES", "/v1/").split(",") if p),
-            oauth_beta=e.get("OAUTH_BETA", "oauth-2025-04-20"),
+            oauth_beta=e.get("OAUTH_BETA", "oauth-2025-04-20").strip(),
         )
 
 
@@ -343,7 +343,8 @@ def make_app(cfg: Config | None = None, transport: httpx.AsyncBaseTransport | No
         if cfg.provider == "anthropic":
             if cfg.cred_kind == "subscription_token":
                 headers["authorization"] = f"Bearer {cred}"
-                headers["anthropic-beta"] = _merge_beta(headers.pop("anthropic-beta", None), cfg.oauth_beta)
+                if cfg.oauth_beta:
+                    headers["anthropic-beta"] = _merge_beta(headers.pop("anthropic-beta", None), cfg.oauth_beta)
             else:
                 headers["x-api-key"] = cred
         else:
