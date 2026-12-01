@@ -1,0 +1,101 @@
+"""load.yaml parsing (build spec, "Load and chaos")."""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import yaml
+
+_DUR = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*(ms|s|m|h)?\s*$")
+_UNIT = {"ms": 0.001, "s": 1, "m": 60, "h": 3600, None: 1}
+OPS = ("get", "post", "patch", "delete", "list")
+ACTIONS = ("kill_replica",)
+
+
+class LoadSpecError(ValueError):
+    pass
+
+
+def parse_duration(v) -> float:
+    """'120s', '2m', '500ms', 15 -> seconds."""
+    if isinstance(v, (int, float)):
+        return float(v)
+    m = _DUR.match(str(v))
+    if not m:
+        raise LoadSpecError(f"bad duration {v!r}")
+    return float(m.group(1)) * _UNIT[m.group(2)]
+
+
+@dataclass
+class ChaosAction:
+    at_s: float
+    action: str
+    target: str
+    restore_after_s: float
+
+
+@dataclass
+class LoadSpec:
+    dir: Path
+    script: str
+    rate: float
+    duration_s: float
+    warmup_s: float
+    mix: dict[str, float]
+    pool: int = 500
+    p95_ms: float | None = None
+    p95_of: list[str] | None = None        # request names the p95 threshold covers (None: all)
+    error_rate: float | None = None
+    chaos: list[ChaosAction] = field(default_factory=list)
+    chaos_error_rate: float | None = None
+    lost_writes: bool = True
+
+    @property
+    def script_path(self) -> Path:
+        return self.dir / self.script
+
+
+def load_spec(path: Path) -> LoadSpec:
+    raw = yaml.safe_load(path.read_text()) or {}
+    for k in ("script", "rate", "duration"):
+        if k not in raw:
+            raise LoadSpecError(f"{path}: missing {k!r}")
+    mix = {str(k): float(v) for k, v in (raw.get("mix") or {"get": 1}).items()}
+    unknown = set(mix) - set(OPS)
+    if unknown:
+        raise LoadSpecError(f"{path}: unknown ops in mix: {sorted(unknown)}")
+    thr = raw.get("thresholds") or {}
+    chaos_raw = raw.get("chaos") or []
+    during = raw.get("thresholds_during_chaos")
+    if isinstance(chaos_raw, dict):   # {actions: [...], thresholds_during_chaos: {...}}
+        during = during or chaos_raw.get("thresholds_during_chaos")
+        chaos_raw = chaos_raw.get("actions") or []
+    actions = []
+    for item in chaos_raw:
+        if "thresholds_during_chaos" in item:     # the build spec's inline form
+            during = during or item["thresholds_during_chaos"]
+            if "action" not in item:
+                continue
+        if item.get("action") not in ACTIONS:
+            raise LoadSpecError(f"{path}: unknown chaos action {item.get('action')!r}")
+        actions.append(ChaosAction(at_s=parse_duration(item["at"]), action=item["action"],
+                                   target=str(item["target"]),
+                                   restore_after_s=parse_duration(item.get("restore_after", "20s"))))
+    spec = LoadSpec(
+        dir=path.parent, script=str(raw["script"]), rate=float(raw["rate"]),
+        duration_s=parse_duration(raw["duration"]), warmup_s=parse_duration(raw.get("warmup", 0)),
+        mix=mix, pool=int(raw.get("pool", 500)),
+        p95_ms=thr.get("p95_ms"), p95_of=thr.get("p95_of"), error_rate=thr.get("error_rate"),
+        chaos=sorted(actions, key=lambda a: a.at_s),
+        chaos_error_rate=(during or {}).get("error_rate"),
+        lost_writes=str(raw.get("lost_writes", "check")) == "check",
+    )
+    if not spec.script_path.is_file():
+        raise LoadSpecError(f"{path}: script {spec.script} not found")
+    return spec
+
+
+def find_spec(stage_dir: Path) -> LoadSpec | None:
+    p = Path(stage_dir) / "load" / "load.yaml"
+    return load_spec(p) if p.is_file() else None

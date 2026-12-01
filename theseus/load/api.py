@@ -42,9 +42,11 @@ class BackgroundTraffic:
 
 def run(stack: str, stage_dir: Path, out_dir: Path, chaos: bool = True) -> LoadResult | None:
     """Lifecycle step 10. Returns None if the stage has no load/load.yaml."""
-    raise NotImplementedError
+    from theseus.load import runner
+    return runner.run(stack, stage_dir, out_dir, chaos=chaos)
 
 
 def background(stack: str, stage_dir: Path, rate_scale: float = 0.1) -> BackgroundTraffic | None:
     """Start the stage's load mix at rate_scale of its rate, open-ended. None if no load.yaml."""
-    raise NotImplementedError
+    from theseus.load import runner
+    return runner.background(stack, stage_dir, rate_scale)

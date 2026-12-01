@@ -1,0 +1,204 @@
+"""Window math, thresholds, re-run logic and lost-write detection. No Docker."""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from theseus.load import windows as W
+from theseus.load.runner import analyse, choose, run
+from theseus.load.spec import LoadSpecError, find_spec, load_spec, parse_duration
+
+ROOT = Path(__file__).resolve().parents[2]
+STAGES = ROOT / "packs" / "twitter" / "stages"
+
+
+def rec(t_ms, n="get", d=10.0, ok=1, s=200, **kw):
+    return json.dumps({"t": t_ms, "n": n, "s": s, "d": d, "ok": ok, **kw})
+
+
+def raw_from(recs, t0=1_000_000, pool=()):
+    lines = [json.dumps({"t": t0 - 500, "n": "pool", "s": 201, "d": 3, "ok": 1, "id": p}) for p in pool]
+    lines.append(json.dumps({"ev": "pool", "size": len(pool)}))
+    lines.append(json.dumps({"ev": "start", "t": t0}))
+    lines += recs
+    return W.parse_lines(lines)
+
+
+def test_parse_duration():
+    assert parse_duration("120s") == 120
+    assert parse_duration("2m") == 120
+    assert parse_duration("500ms") == 0.5
+    assert parse_duration(15) == 15
+    with pytest.raises(LoadSpecError):
+        parse_duration("soon")
+
+
+def test_percentile_linear_interpolation():
+    assert W.percentile([], 95) is None
+    assert W.percentile([7], 95) == 7
+    vals = list(range(1, 101))         # 1..100
+    assert W.percentile(vals, 95) == pytest.approx(95.05)
+    assert W.percentile(vals, 50) == pytest.approx(50.5)
+
+
+def test_parse_lines_separates_pool_start_and_noise():
+    raw = W.parse_lines(["WARN insufficient VUs", json.dumps({"t": 1, "n": "pool", "s": 201, "d": 1, "ok": 1, "id": 5}),
+                         json.dumps({"ev": "start", "t": 100}), rec(150), "", "{broken"])
+    assert raw.t0_ms == 100
+    assert len(raw.pool) == 1 and len(raw.records) == 1
+    assert raw.other == ["WARN insufficient VUs", "{broken"]
+
+
+def test_split_excludes_warmup_and_tail_and_isolates_chaos():
+    t0 = 1_000_000
+    recs = [rec(t0 + s * 1000 + 1, d=float(s)) for s in range(0, 130)]   # one request per second
+    raw = raw_from(recs, t0)
+    steady, chaos, warm = W.split(raw, warmup_s=15, intervals=[(60.0, 82.0)], end_s=120)
+    assert len(warm) == 15                       # 0..14
+    assert len(chaos) == 22                      # 60..81
+    assert len(steady) == 120 - 15 - 22          # 15..59 and 82..119; 120+ dropped
+    assert all(not (60 <= r["d"] < 82) for r in steady)
+
+
+def test_chaos_interval_from_events():
+    ev = [{"kill_s": 60.01, "start_s": 80.0, "healthy_s": 83.5}, {"skipped": True}]
+    assert W.chaos_intervals(ev, grace_s=2) == [(60.01, 85.5)]
+    assert W.chaos_intervals([{"kill_s": 60, "start_s": 80}], grace_s=0) == [(60, 80)]
+
+
+def test_window_stats_scoped_p95_and_errors():
+    recs = [json.loads(rec(i, n="list", d=100.0)) for i in range(10)] + \
+           [json.loads(rec(i, n="get", d=1.0, ok=0, s=502)) for i in range(10)]
+    st = W.window_stats(recs, p95_of=["list"])
+    assert st["requests"] == 20 and st["errors"] == 10 and st["error_rate"] == 0.5
+    assert st["p95_ms"] == 100.0
+    assert st["by_name"]["get"]["errors"] == 10
+
+
+@pytest.mark.parametrize("value,limit,met,near", [
+    (60, 100, True, False), (100, 100, False, True), (109.9, 100, False, True),
+    (111, 100, False, False), (0, 0.001, True, False), (0.0011, 0.001, False, True),
+    (0.002, 0.001, False, False), (None, 100, False, False),
+])
+def test_check_met_and_near_miss(value, limit, met, near):
+    c = W.check("x", value, limit)
+    assert (c.met, c.near) == (met, near)
+
+
+def test_rerun_only_when_every_miss_is_near():
+    ok = W.check("a", 50, 100)
+    near = W.check("b", 105, 100)
+    far = W.check("c", 0.01, 0.001)
+    assert not W.needs_rerun([ok])
+    assert W.needs_rerun([ok, near])
+    assert not W.needs_rerun([near, far])
+
+
+def test_badness_prefers_met_then_smaller_ratio():
+    met = [W.check("p", 90, 100)]
+    near = [W.check("p", 105, 100)]
+    nearer = [W.check("p", 101, 100)]
+    assert W.badness(met) < W.badness(nearer) < W.badness(near)
+
+
+def test_lost_write_candidates_skip_deleted_and_failed():
+    raw = raw_from([
+        rec(1, n="post", s=201, id=10), rec(2, n="post", s=201, id=11), rec(3, n="post", s=502, ok=0),
+        rec(4, n="delete", s=204, id=11), rec(5, n="post", s=201, id=12),
+        rec(6, n="delete", s=502, ok=0, id=12),      # failed delete may still have deleted
+        rec(7, n="post", s=201, id=13), rec(8, n="post", s=201, id=13),   # duplicate id reported once
+    ], pool=[1, 2])
+    assert W.lost_write_candidates(raw) == [1, 2, 10, 13]
+
+
+def test_lost_write_check_counts_404_and_unverified():
+    from theseus.load.lostwrites import check_ids
+    status = {1: 200, 2: 404, 3: 500}
+    res = check_ids([1, 2, 3], lambda i: status[i], workers=2, retries=2, backoff_s=0)
+    assert (res["checked"], res["missing"], res["unverified"], res["lost"]) == (3, 1, 1, 2)
+    assert res["sample_missing"] == [2]
+
+
+def test_pack_specs_match_twitter_tab():
+    s1 = find_spec(STAGES / "01-crud")
+    assert (s1.rate, s1.duration_s, s1.warmup_s) == (200, 120, 15)
+    assert s1.mix == {"get": 70, "post": 20, "patch": 5, "delete": 5}
+    assert (s1.p95_ms, s1.error_rate, s1.chaos_error_rate) == (100, 0.001, 0.01)
+    assert [(c.at_s, c.target, c.restore_after_s) for c in s1.chaos] == [(60, "app-1", 20)]
+    s2 = find_spec(STAGES / "02-list")
+    assert (s2.rate, s2.p95_ms, s2.p95_of, s2.mix) == (300, 50, ["list"], {"list": 60, "get": 25, "post": 15})
+    s3 = find_spec(STAGES / "03-offset-paging")
+    assert (s3.rate, s3.p95_ms, s3.p95_of) == (300, 100, ["list"])
+    assert "10001" in s3.script_path.read_text()       # offsets 0..10,000 inclusive
+
+
+def test_build_spec_inline_chaos_form(tmp_path):
+    (tmp_path / "x.js").write_text("")
+    (tmp_path / "load.yaml").write_text(
+        "script: x.js\nrate: 10\nduration: 30s\nchaos:\n  - at: 5s\n    action: kill_replica\n"
+        "    target: app-2\n    restore_after: 3s\n  - thresholds_during_chaos:\n      error_rate: 0.05\n")
+    s = load_spec(tmp_path / "load.yaml")
+    assert s.chaos_error_rate == 0.05 and s.chaos[0].target == "app-2"
+
+
+def test_no_load_yaml_returns_none(tmp_path):
+    assert run("nostack", tmp_path, tmp_path / "out") is None
+
+
+def _fake_attempt(results):
+    calls = []
+
+    def attempt(stack, spec, out, chaos_on):
+        calls.append(out.name)
+        p95 = results[len(calls) - 1]
+        raw = raw_from([rec(1_000_000 + 20_000 + i, d=p95) for i in range(100)])
+        a = analyse(raw, spec, [], chaos_on)
+        a["lost_writes"] = {"checked": 100, "lost": len(calls) - 1}
+        return a
+    return attempt, calls
+
+
+def test_run_reruns_once_on_near_miss_and_keeps_better(tmp_path):
+    attempt, calls = _fake_attempt([105.0, 95.0])      # p95 threshold 100: near miss, then pass
+    r = run("st", STAGES / "01-crud", tmp_path, chaos=False, attempt=attempt)
+    assert calls == ["attempt-1", "attempt-2"]
+    assert r.reruns == 1 and r.thresholds_met and r.p95_ms == 95.0
+    assert r.lost_writes == 1          # lost writes from every attempt count
+    assert r.chaos_error_rate is None
+    saved = json.loads((tmp_path / "result.json").read_text())
+    assert saved["load"]["p95_ms"] == 95.0 and saved["extra"]["chosen_attempt"] == 2
+
+
+def test_run_keeps_first_when_rerun_is_worse(tmp_path):
+    attempt, calls = _fake_attempt([105.0, 130.0])
+    r = run("st", STAGES / "01-crud", tmp_path, chaos=False, attempt=attempt)
+    assert r.reruns == 1 and not r.thresholds_met and r.p95_ms == 105.0
+
+
+def test_run_no_rerun_on_far_miss_or_pass(tmp_path):
+    for p95 in (150.0, 40.0):
+        attempt, calls = _fake_attempt([p95])
+        r = run("st", STAGES / "01-crud", tmp_path / str(p95), chaos=False, attempt=attempt)
+        assert calls == ["attempt-1"] and r.reruns == 0
+
+
+def test_analyse_with_chaos_window():
+    spec = find_spec(STAGES / "01-crud")
+    t0 = 1_000_000
+    recs = []
+    for ms in range(0, 120_000, 10):             # 100 rps
+        off = ms / 1000
+        bad = 60 <= off < 61                      # one second of 502s right after the kill
+        recs.append(rec(t0 + ms, d=8.0, ok=0 if bad else 1, s=502 if bad else 200))
+    events = [{"kill_s": 60.0, "start_s": 80.0, "healthy_s": 82.0}]
+    a = analyse(raw_from(recs, t0), spec, events, chaos_on=True)
+    assert a["windows"]["steady"]["errors"] == 0
+    assert a["windows"]["chaos"]["errors"] == 100
+    assert a["windows"]["chaos"]["error_rate"] == pytest.approx(100 / 2400)
+    names = {c["name"]: c for c in a["checks"]}
+    assert names["p95_ms"]["met"] and names["error_rate"]["met"]
+    assert not names["chaos_error_rate"]["met"]
+    off = analyse(raw_from(recs, t0), spec, events, chaos_on=False)
+    assert off["windows"]["chaos"] is None and off["windows"]["steady"]["errors"] == 100

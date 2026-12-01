@@ -1,0 +1,14 @@
+# Stage 2 load (Twitter tab, stage 2 "Load"): 60% list, 25% get by id, 15% create,
+# against the 100,000-message seed. The p95 threshold applies to the list requests only.
+# The no_index mutant (caught_by: load) misses it.
+script: list.js
+rate: 300
+duration: 120s
+warmup: 15s
+pool: 500
+mix: {list: 60, get: 25, post: 15}
+thresholds:
+  p95_ms: 50
+  p95_of: [list]
+  error_rate: 0.001
+lost_writes: check
