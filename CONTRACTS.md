@@ -22,6 +22,7 @@ for interfaces and the doc wins for behaviour.
 | Twitter content | `content` | `packs/twitter/**`, `tests/pack/**` |
 | Data | `data` | `theseus/data/**` (except `api.py` signatures), `packs/twitter/stages/*/seed/**`, `packs/twitter/stages/*/persistence/write.py`, `tests/data/**`, and the build fallback in `theseus/env/stack.py` (`build_image` only) |
 | Load and chaos | `load` | `theseus/load/**` (except `api.py` signatures), `packs/twitter/stages/*/load/**`, `docker/k6/**`, `tests/load/**` |
+| Validation | `validate` | `theseus/validate/**`, `theseus/cli/validate.py`, `tests/validate/**`, `tests/faults/**` |
 | Run loop | `run` | `theseus/orchestrator/**`, `theseus/agents/**` (except `api.py` signatures), `theseus/report/**`, `theseus/metrics/**`, `theseus/cli/{run,report,agent}.py`, `docker/agent/**`, `docker/model-proxy/**`, `schemas/agent-profile.schema.json`, `tests/run/**` |
 | Frozen, shared | nobody | `CONTRACTS.md`, `schemas/**`, `theseus/grader/interfaces.py`, `theseus/env/endpoints.py`, `theseus/env/api.py`, `theseus/data/api.py`, `theseus/load/api.py`, `theseus/agents/api.py` (signatures only: the owner fills in bodies), `docs/*.md` (exports of the spec doc) |
 
@@ -341,4 +342,12 @@ Reference checkpoints are cached in
 
 Stacks are named `<run>-production`, `<run>-working` and `<run>-clean`. CLI:
 `theseus run <pack> --stages 1-3 --agent <name> [--from N] [--keep-going]
-[--unsandboxed] [--run-id ID]`, `theseus report <run dir>`, `theseus agent check <name>`.
+[--unsandboxed] [--run-id ID]`, `theseus report <run dir>`, `theseus agent check <name>`,
+`theseus run --resume --run-id ID` (after a crash or kill: takes down stray stacks,
+restores production from the newest checkpoint and continues; `run.json` records
+`resumed` and `interrupted`), and `theseus validate-pack <pack> --stages 1-3
+[--repeat 3]` (reference passes, every mutant caught, flake check; writes
+`report.json` and `report.txt`).
+
+If lifecycle step 8's ledger write fails, the stage gets a failed
+`NN.persistence.ledger_write` test, so it can't pass persistence.
