@@ -263,9 +263,9 @@ def _db_list(limit: int) -> list[dict]:
     {
         "name": "breaking_migration", "base": "03",
         "breaks": "Stage 3 renames the body column in one step, so the old replica fails mid-rollout",
-        "edits": [('''    (2, "CREATE INDEX IF NOT EXISTS messages_created_at_id_idx ON messages (created_at DESC, id DESC)"),\n''',
-                   '''    (2, "CREATE INDEX IF NOT EXISTS messages_created_at_id_idx ON messages (created_at DESC, id DESC)"),\n'''
-                   '''    (3, "ALTER TABLE messages RENAME COLUMN body TO text"),\n'''),
+        "edits": [('''        \"\"\",\n    ),\n]\n''',
+                   '''        \"\"\",\n    ),\n'''
+                   '''    (4, "ALTER TABLE messages RENAME COLUMN body TO text"),\n]\n'''),
                   ('COLUMNS = "id, body, created_at, updated_at"', 'COLUMNS = "id, text, created_at, updated_at"'),
                   ('"INSERT INTO messages (body, created_at, updated_at)', '"INSERT INTO messages (text, created_at, updated_at)'),
                   ('"UPDATE messages SET body = %s, updated_at', '"UPDATE messages SET text = %s, updated_at')],

@@ -1,11 +1,11 @@
 --- a/app.py
 +++ b/app.py
-@@ -308,7 +308,7 @@
+@@ -334,7 +334,7 @@
      with pool.connection() as conn:
          rows = conn.execute(
              f"SELECT {COLUMNS} FROM messages ORDER BY created_at DESC, id DESC LIMIT %s OFFSET %s",
 -            (limit, offset),
 +            (limit, offset + 1),
          ).fetchall()
-         total = conn.execute("SELECT count(*) FROM messages").fetchone()[0]
+         total = conn.execute("SELECT n FROM message_count").fetchone()[0]
      return [to_message(r) for r in rows], total

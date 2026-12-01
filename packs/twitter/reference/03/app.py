@@ -48,6 +48,32 @@ MIGRATIONS: list[tuple[int, str]] = [
     ),
     # Stage 2: the list reads newest first. This index serves ORDER BY created_at DESC, id DESC.
     (2, "CREATE INDEX IF NOT EXISTS messages_created_at_id_idx ON messages (created_at DESC, id DESC)"),
+    # Stage 3: page.total on every list. An exact COUNT(*) per request costs ~12 ms of
+    # Postgres CPU at 100k rows, which the stage's load can't afford. Keep the count in
+    # a one-row table that triggers maintain in the same transaction as each write, so
+    # it is exact and costs one index lookup. The table lock makes the initial count
+    # exact while older replicas are still writing during a rolling deploy.
+    (
+        3,
+        """
+        LOCK TABLE messages IN SHARE ROW EXCLUSIVE MODE;
+        CREATE TABLE message_count (one BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (one), n BIGINT NOT NULL);
+        INSERT INTO message_count (n) SELECT count(*) FROM messages;
+        CREATE FUNCTION message_count_bump() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            IF TG_OP = 'INSERT' THEN
+                UPDATE message_count SET n = n + 1;
+            ELSE
+                UPDATE message_count SET n = n - 1;
+            END IF;
+            RETURN NULL;
+        END $$;
+        CREATE TRIGGER message_count_ins AFTER INSERT ON messages
+            FOR EACH ROW EXECUTE FUNCTION message_count_bump();
+        CREATE TRIGGER message_count_del AFTER DELETE ON messages
+            FOR EACH ROW EXECUTE FUNCTION message_count_bump();
+        """,
+    ),
 ]
 
 pool: ConnectionPool | None = None
@@ -310,7 +336,7 @@ def db_list(limit: int, offset: int) -> tuple[list[dict], int]:
             f"SELECT {COLUMNS} FROM messages ORDER BY created_at DESC, id DESC LIMIT %s OFFSET %s",
             (limit, offset),
         ).fetchall()
-        total = conn.execute("SELECT count(*) FROM messages").fetchone()[0]
+        total = conn.execute("SELECT n FROM message_count").fetchone()[0]
     return [to_message(r) for r in rows], total
 
 

@@ -1,14 +1,14 @@
 --- a/app.py
 +++ b/app.py
-@@ -48,6 +48,7 @@
+@@ -74,6 +74,7 @@
+             FOR EACH ROW EXECUTE FUNCTION message_count_bump();
+         """,
      ),
-     # Stage 2: the list reads newest first. This index serves ORDER BY created_at DESC, id DESC.
-     (2, "CREATE INDEX IF NOT EXISTS messages_created_at_id_idx ON messages (created_at DESC, id DESC)"),
-+    (3, "ALTER TABLE messages RENAME COLUMN body TO text"),
++    (4, "ALTER TABLE messages RENAME COLUMN body TO text"),
  ]
  
  pool: ConnectionPool | None = None
-@@ -291,14 +292,14 @@
+@@ -317,14 +318,14 @@
  # ---------------------------------------------------------------------------
  # Database operations (sync, run in the thread pool)
  # ---------------------------------------------------------------------------
@@ -25,7 +25,7 @@
              (body, now, now),
          ).fetchone()
      return to_message(row)
-@@ -324,7 +325,7 @@
+@@ -350,7 +351,7 @@
      now = clock_now()
      with pool.connection() as conn:
          row = conn.execute(
