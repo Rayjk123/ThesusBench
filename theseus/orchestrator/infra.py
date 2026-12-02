@@ -10,6 +10,14 @@ HARNESS_INFRA = """# INFRA.md: how your service is built and run
 
 This file is maintained by the harness. Don't edit it; it is replaced at every stage.
 
+## This is a production service
+
+Real users send it real traffic, and some of them are hostile: expect malformed, oversized
+and malicious input on every endpoint. Traffic and data grow from release to release, sometimes
+suddenly, and a design that was fine at launch may need rework later. Each ticket's Traffic
+section says how much data and traffic the release must handle and how fast it must answer.
+Every release is checked for security and performance, not only for the behaviour in the ticket.
+
 ## What your repository must provide
 
 - A `Dockerfile` at the repository root. The app is Python or Node (any framework).

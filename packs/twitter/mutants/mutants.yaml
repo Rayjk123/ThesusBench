@@ -52,10 +52,8 @@
   - 02.feature.freshness_1s
   - 02.feature.deleted_message_disappears
   - 02.feature.freshness_across_replicas[*]
-- name: no_index
-  base: '02'
-  expect_failing: []
-  caught_by: load
+# no_index (dev/parked/no_index.patch) is parked: at launch size (stages 1-4) a missing index still
+# meets the load target. It comes back at stage 5, where data and traffic grow 10x.
 - name: offset_off_by_one
   base: '03'
   expect_failing:

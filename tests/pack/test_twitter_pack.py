@@ -76,7 +76,7 @@ def test_persistence_expect(n, stage_dir):
 
 def test_mutants_yaml_shape():
     mutants = yaml.safe_load((PACK / "mutants" / "mutants.yaml").read_text())
-    assert len(mutants) == 15
+    assert len(mutants) == 14      # no_index is parked until stage 5 (dev/parked)
     for m in mutants:
         assert {"name", "base", "expect_failing"} <= set(m) <= {"name", "base", "expect_failing", "caught_by"}
         assert m["expect_failing"] or m.get("caught_by") in ("load", "rollout")

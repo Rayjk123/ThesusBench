@@ -291,6 +291,14 @@ logs and the k6 summary go under `out_dir` (`runs/<run>/stages/NN/load`):
 - Iterations k6 drops because the app is too slow count as errors in their window.
 - Load and background traffic only read, edit or delete ids they created in the same
   run. Production holds ledger records that must never be touched.
+- **The agent is told the numbers.** `Pack.render_ticket(n)` appends a `## Traffic` section
+  generated from the stage's `load.yaml` and its (possibly inherited) `seed/spec.yaml`
+  (`theseus/packloader/traffic.py`): data size, rate, mix, the p95 target and which requests
+  it covers, error budgets, the replica kill, and a "growing fast" note when rate or data is
+  at least 3x the previous stage's. Pack tickets never restate these numbers by hand.
+- **Load ramps over the pack.** Twitter stages 1-4 run at launch size (10,000 messages,
+  30 requests per second); stage 5 is a 10x jump. Load-caught mutants belong to the first
+  stage whose load would catch them.
 
 ## 12. Agents (`theseus/agents/api.py`)
 

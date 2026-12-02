@@ -180,9 +180,12 @@ class Pack:
         }
         ctx.update(overrides)
         try:
-            return env.get_template("ticket.md.tmpl").render(**ctx)
+            text = env.get_template("ticket.md.tmpl").render(**ctx)
         except jinja2.TemplateError as e:
             raise PackError(f"{st.ticket_template}: {e}") from e
+        from theseus.packloader.traffic import traffic_section
+        traffic = traffic_section(st.dir)
+        return text.rstrip() + "\n\n" + traffic if traffic else text
 
     # -- OpenAPI --------------------------------------------------------------
     def raw_openapi(self, n: int) -> dict[str, Any]:

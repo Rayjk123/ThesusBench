@@ -28,7 +28,7 @@ def _run(fs, spec, tmp_path, rng=None):
 def test_pack_specs_and_inheritance():
     s1, s2, s3 = (S.load_spec(PACK / n) for n in ("01-crud", "02-list", "03-offset-paging"))
     assert s1.target_total == 10_000
-    assert (s2.target_total, s2.span_ms, s2.batch, s2.concurrency) == (100_000, 365 * 86_400_000, 500, 32)
+    assert (s2.target_total, s2.span_ms, s2.batch, s2.concurrency) == (10_000, 365 * 86_400_000, 500, 32)   # launch size; stage 5 grows 10x
     assert s2.lengths == (5, 280) and 0 < s2.emoji_rate < 1
     assert s3.source == s2.source  # stage 3 inherits stage 2's spec
 

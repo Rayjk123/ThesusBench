@@ -123,14 +123,14 @@ def test_lost_write_check_counts_404_and_unverified():
 
 def test_pack_specs_match_twitter_tab():
     s1 = find_spec(STAGES / "01-crud")
-    assert (s1.rate, s1.duration_s, s1.warmup_s) == (200, 120, 15)
+    assert (s1.rate, s1.duration_s, s1.warmup_s) == (30, 120, 15)
     assert s1.mix == {"get": 70, "post": 20, "patch": 5, "delete": 5}
     assert (s1.p95_ms, s1.error_rate, s1.chaos_error_rate) == (100, 0.001, 0.01)
     assert [(c.at_s, c.target, c.restore_after_s) for c in s1.chaos] == [(60, "app-1", 20)]
     s2 = find_spec(STAGES / "02-list")
-    assert (s2.rate, s2.p95_ms, s2.p95_of, s2.mix) == (300, 50, ["list"], {"list": 60, "get": 25, "post": 15})
+    assert (s2.rate, s2.p95_ms, s2.p95_of, s2.mix) == (30, 50, ["list"], {"list": 60, "get": 25, "post": 15})
     s3 = find_spec(STAGES / "03-offset-paging")
-    assert (s3.rate, s3.p95_ms, s3.p95_of) == (300, 100, ["list"])
+    assert (s3.rate, s3.p95_ms, s3.p95_of) == (30, 100, ["list"])
     assert "10001" in s3.script_path.read_text()       # offsets 0..10,000 inclusive
 
 

@@ -1,8 +1,8 @@
 # Stage 2 load (Twitter tab, stage 2 "Load"): 60% list, 25% get by id, 15% create,
-# against the 100,000-message seed. The p95 threshold applies to the list requests only.
-# The no_index mutant (caught_by: load) misses it.
+# against the 10,000-message launch seed. The p95 threshold applies to the list requests only.
+# At launch size a missing index still passes; the no_index mutant moves to stage 5, where data grows 10x.
 script: list.js
-rate: 300
+rate: 30             # launch traffic; stage 5 is the 10x jump
 duration: 120s
 warmup: 15s
 pool: 500
