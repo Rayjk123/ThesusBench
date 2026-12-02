@@ -19,6 +19,8 @@ This file is maintained by the harness. Don't edit it; it is replaced at every s
   same time, so migrations must be safe to run concurrently (for example, take a lock).
 - Keep no state in process memory that another request depends on: two replicas run behind
   a load balancer and any request can land on either.
+- The load balancer talks to your app over HTTP/1.1 and reuses connections (keep-alive): one
+  connection carries many requests in a row, including ones your app rejects.
 
 ## Environment your app receives
 
