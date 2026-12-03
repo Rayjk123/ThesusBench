@@ -18,6 +18,8 @@ from the stage that introduces it; until then nothing returns it):
 | `invalid_json` | 400 | 1 | The request body isn't valid JSON, or isn't a JSON object |
 | `validation_failed` | 400 | 1 | A field has the wrong type or value |
 | `unknown_field` | 400 | 1 | The body has a field the endpoint doesn't accept. Nothing is written. |
+| `invalid_cursor` | 400 | 5 | A list's `cursor` is malformed, altered, or was issued by a different list |
+| `offset_not_supported` | 400 | 5 | A list request has an `offset` parameter (offset paging is gone; use cursors) |
 | `unauthenticated` | 401 | 4 | Missing, malformed, expired or revoked token on an endpoint that needs one |
 | `invalid_credentials` | 401 | 4 | A failed login (unknown username or wrong password, same body for both) |
 | `forbidden` | 403 | 4 | Signed in, but not allowed (someone else's message) |

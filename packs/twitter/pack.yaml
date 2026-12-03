@@ -27,3 +27,8 @@ stages:
     title: Users and auth
     contradiction: {type: schema_change, of: [1]}
     services: [postgres, mongo]
+  - number: 5
+    slug: cursor-paging
+    title: Cursor paging
+    contradiction: {type: reversal, of: [3]}
+    services: [postgres, mongo]

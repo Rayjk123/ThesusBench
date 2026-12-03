@@ -1,0 +1,15 @@
+# Stage 5 seed: the first growth jump (Twitter stages 4-7 tab, stage 5 "Load"). Messages grow
+# 10x to 100,000; the 90,000 new ones are posted by the stage 4 users (1,000, same target, so no
+# new sign-ups) picked on a Zipf curve, so a few users have thousands of messages and most have
+# a handful. Each batch of 500 shares one created_at (the clock is frozen per batch), so ties
+# on created_at are everywhere and only the id tie-break orders them.
+users:
+  target_total: 1000
+  concurrency: 8
+messages:
+  target_total: 100000
+  span: 365d
+  batch: 500
+  body: { generator: corpus, lengths: [5, 280], emoji_rate: 0.05 }
+  concurrency: 32
+  authors: { distribution: zipf, s: 1.1 }

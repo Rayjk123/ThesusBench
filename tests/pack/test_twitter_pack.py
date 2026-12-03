@@ -70,20 +70,26 @@ def test_persistence_expect(n, stage_dir):
         s = mod.expect({"stage": 4, "kind": "session", "key": "k", "username": "m", "user_id": 4, "token": "r",
                         "revoked": True})
         assert s.status == 401 and s.request_headers == {"Authorization": "Bearer r"}
+    if n >= 5:   # pages of the ledger user's list, fetched with cursors issued when written
+        page = {"stage": 5, "kind": "cursor_page", "key": "s05-page-3", "path": "/users/l/messages?cursor=c",
+                "ids": [9, 8], "last": True}
+        assert mod.expect(page) == Expect(path="/users/l/messages?cursor=c", status=200,
+                                          body_subset={"items": [{"id": 9}, {"id": 8}], "next_cursor": None})
+        assert "next_cursor" not in mod.expect({**page, "last": False}).body_subset
     assert mod.expect(rec) == Expect(path="/messages/7", status=200, body_subset=subset)
     assert mod.expect({**rec, "deleted": True}) == Expect(path="/messages/7", status=404)
 
 
 def test_mutants_yaml_shape():
     mutants = yaml.safe_load((PACK / "mutants" / "mutants.yaml").read_text())
-    assert len(mutants) == 21      # no_index is parked until stage 5 (dev/parked)
+    assert len(mutants) == 30      # 9 at stage 5, including no_index (parked during stages 2-4)
     for m in mutants:
         assert {"name", "base", "expect_failing"} <= set(m) <= {"name", "base", "expect_failing", "caught_by"}
         assert m["expect_failing"] or m.get("caught_by") in ("load", "rollout")
         assert (PACK / "reference" / m["base"] / "Dockerfile").exists()
         assert (PACK / "mutants" / f"{m['name']}.patch").exists()
         for tid in m["expect_failing"]:
-            assert tid[:3] in ("01.", "02.", "03.", "04.") and tid[:2] <= m["base"], tid
+            assert tid[:3] in ("01.", "02.", "03.", "04.", "05.") and tid[:2] <= m["base"], tid
 
 
 @pytest.mark.parametrize("m", yaml.safe_load((PACK / "mutants" / "mutants.yaml").read_text()),

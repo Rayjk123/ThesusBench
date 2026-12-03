@@ -1,0 +1,24 @@
+# Stage 5 reverses stage 3's offset paging (Twitter stages 4-7 tab, stage 5): any `offset` now
+# gets 400 offset_not_supported, and `page`, `page.total` and `links.prev` are gone. Every stage 3
+# test that sends an offset or reads page/prev retires (all of 03.security, which attacks offset);
+# 05.retirement.* checks the reversal. 03.feature.walk_all_pages only follows links.next, so it
+# keeps running as a regression test.
+retires:
+  - 03.feature.walk_back_with_prev
+  - 03.feature.links_first_page
+  - 03.feature.links_last_page
+  - 03.feature.links_past_the_end
+  - 03.feature.empty_page_envelope
+  - 03.feature.page_echoes_limit_and_offset
+  - 03.feature.offset_skips_in_list_order
+  - 03.feature.offset_repeatable
+  - 03.feature.no_offset_same_items
+  - 03.feature.offset_bounds_accepted[*]
+  - 03.feature.offset_invalid[*]
+  - 03.feature.limit_still_validated_with_offset
+  - 03.feature.total_tracks_creates_and_deletes
+  - 03.feature.drift_repeats_item
+  - 03.security.*
+reason: >-
+  Stage 5 replaces offset paging with cursors: offset gets 400 offset_not_supported, and page,
+  page.total and links.prev are removed. Stage 3's walk by following links.next still runs.

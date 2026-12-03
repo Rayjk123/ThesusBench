@@ -1,0 +1,46 @@
+# Stage 5: Cursor paging
+
+With lots of people posting, paging by number skips and repeats messages while you scroll.
+Switch the list to "load more" paging that never repeats or skips anything. We're dropping
+page numbers and the total count. Also add a list of each user's own messages.
+
+The updated contract is in `openapi.yaml`. The new error codes are in `INFRA.md`.
+
+## Notes from the team
+
+- **One envelope for every list.** `GET /messages` and the new `GET /users/{username}/messages`
+  both return `{"items": [...], "next_cursor": "..." | null, "links": {"next": "..." | null}}`.
+  `limit` is unchanged (1–100, default 50). Pass `next_cursor` back as `?cursor=` to get the next
+  page. On the last page `next_cursor` and `links.next` are `null`, also when that page is
+  exactly full. `links.next` is a relative URL with the same path and `limit` plus the cursor
+  (`/messages?limit=20&cursor=...`), so clients that follow it keep working. An empty list is
+  `{"items": [], "next_cursor": null, "links": {"next": null}}`.
+- **Order** is stage 2's: newest `created_at` first, ties broken by `id` descending. A request
+  without a cursor returns the same items as in stage 2.
+- **No repeats, no skips.** A walk that starts at the first page and follows the cursors returns
+  every message that existed when it started and wasn't deleted, exactly once and in order,
+  whatever is created or deleted in the meantime. Messages created during the walk are newer
+  than the cursor, so they don't show up on later pages. Many messages can share one
+  `created_at` (bulk imports, a frozen clock): each still appears exactly once.
+- **A cursor is a position, not an item.** If the message a cursor points after is deleted (or
+  edited), the walk carries on from the same place.
+- **Cursors work anywhere, for at least 24 hours of clock time.** Any replica accepts any
+  cursor, and cursors keep working across restarts and deploys. Encoding the position in the
+  cursor needs no server state; a cursor kept on the server has to be shared and durable.
+- **Cursor format.** A cursor is a URL-safe string (`A–Z a–z 0–9 - . _ ~`) of at most 512
+  characters. Clients must not parse or build one. Changing `limit` mid-walk is allowed: the
+  cursor doesn't fix the page size.
+- **Bad cursors get `400 invalid_cursor`**, never a `500` and never a slow query: an empty
+  `cursor=`, anything longer than 512 characters, a cursor that was cut short or altered in
+  any way (one changed character is enough), one the service never issued, and one issued by a
+  different list. A cursor from `/messages` doesn't work on a user's list, and one from
+  alice's list doesn't work on bob's (or the other way round). A bracketed parameter such as
+  `cursor[$gt]=` is a bad cursor too.
+- **Offsets are gone.** A list request with an `offset` parameter, in any form (`offset=20`,
+  `offset=0`, `offset=`, `offset[$ne]=1`), gets `400 offset_not_supported`, whatever else it
+  has. This is checked before anything else. `page` (with `page.total`) and `links.prev` are
+  removed from the response. Other unknown query parameters are still ignored.
+- **A user's messages.** `GET /users/{username}/messages` lists only that user's messages
+  (`legacy` included), newest first, and is public. A username that doesn't exist, or can't
+  (it doesn't match `^[a-z0-9_]{3,20}$`), gets `404 not_found`. Order of checks: `offset`,
+  then the user, then `limit` and `cursor`.

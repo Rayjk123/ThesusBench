@@ -48,11 +48,12 @@ def test_walk_all_pages(api, unique):
     created = _seed(api, unique, 237)
     expected = [m["id"] for m in _newest_first(created)]
 
+    # Only links.next is followed and only items are read, so this walk keeps running as a
+    # regression test once stage 5 replaces offsets with cursors (page.total and links.prev are
+    # checked by test_walk_back_with_prev and test_links_*).
     seen, sizes, path = [], [], "/messages?limit=20"
     while path is not None:
         page = _page(api, path)
-        assert page["page"]["total"] == 237
-        assert page["page"]["limit"] == 20
         sizes.append(len(page["items"]))
         seen += [m["id"] for m in page["items"]]
         path = page["links"]["next"]
@@ -60,13 +61,18 @@ def test_walk_all_pages(api, unique):
     assert seen == expected, "every message exactly once, in order"
     assert sizes == [20] * 11 + [17]
 
-    # And back again with links.prev from the last page.
-    back, path = [], "/messages?limit=20&offset=220"
+
+@pytest.mark.serial  # needs a dataset nobody else is writing to
+def test_walk_back_with_prev(api, unique):
+    _seed(api, unique, 60)
+    newest = [m["id"] for m in _page(api, limit=60)["items"]]
+    assert _page(api, limit=20, offset=40)["page"]["total"] >= 60
+    back, path = [], "/messages?limit=20&offset=40"
     while path is not None:
         page = _page(api, path)
         back = [m["id"] for m in page["items"]] + back
         path = page["links"]["prev"]
-    assert back == expected
+    assert back == newest
 
 
 @pytest.mark.serial  # needs at least 45 messages and nobody deleting them meanwhile
