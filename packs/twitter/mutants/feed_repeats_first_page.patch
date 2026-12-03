@@ -1,0 +1,11 @@
+--- a/app.py
++++ b/app.py
+@@ -855,7 +855,7 @@
+     boundary = ""
+     args = [uid, uid]
+     if after is not None:
+-        boundary = "AND (m.created_at, m.id) < (%s, %s)"
++        boundary = "AND (%s::timestamptz IS NOT NULL AND %s::bigint IS NOT NULL)"
+         args.extend(after)
+     # Only the first limit + 1 messages per author can reach the global page.
+     with pool.connection() as conn:

@@ -59,6 +59,7 @@ class MessagesSpec:
     source: str = ""
     raw: dict = field(default_factory=dict)
     users: "UsersSpec | None" = None
+    follows: "FollowsSpec | None" = None
     zipf_s: float = 1.1               # authors of seeded messages (auth stages): Zipf exponent
 
 
@@ -72,6 +73,14 @@ class UsersSpec:
     """
     target_total: int
     concurrency: int = 8
+
+
+@dataclass(frozen=True)
+class FollowsSpec:
+    target_total: int
+    largest_inbound: int
+    max_outbound: int
+    concurrency: int = 32
 
 
 _UNITS = {"ms": 1, "s": 1000, "m": 60_000, "h": 3_600_000, "d": 86_400_000, "w": 7 * 86_400_000}
@@ -133,6 +142,12 @@ def load_spec(stage_dir: Path) -> MessagesSpec | None:
         spec.users = UsersSpec(target_total=int(u["target_total"]), concurrency=int(u.get("concurrency", 8)))
         if spec.users.target_total < 0 or spec.users.concurrency < 1:
             raise ValueError(f"{path}: users.target_total >= 0, users.concurrency >= 1")
+    if (f := doc.get("follows")) is not None:
+        spec.follows = FollowsSpec(**f)
+        if (spec.users is None or not 0 < spec.follows.largest_inbound < spec.users.target_total
+                or not 0 < spec.follows.max_outbound < spec.users.target_total
+                or spec.follows.concurrency < 1):
+            raise ValueError(f"{path}: follows requires valid user, degree, and concurrency limits")
     authors = m.get("authors") or {}
     if authors:
         if authors.get("distribution", "zipf") != "zipf":
@@ -336,6 +351,19 @@ def run_seed(lb: str, clock_admin: str, spec: MessagesSpec, state_path: Path, ou
         users, users_info = seed_users(lb, uspec, list(state.get("users") or []), transport=app_transport)
         state = {**state, "users": users}
         write_state(state_path, state)
+    follows_info = None
+    if spec.follows is not None:
+        from theseus.data.follow_seed import seed_follows
+
+        if not auth:
+            raise SeedError("follow seeding requires signed-in users")
+        signature = [len(users), spec.follows.target_total, spec.follows.largest_inbound, spec.follows.max_outbound]
+        if state.get("follows") != signature:
+            follows_info = seed_follows(lb, spec.follows, users, app_transport)
+            state = {**state, "follows": signature}
+            write_state(state_path, state)
+        else:
+            follows_info = {"target_total": spec.follows.target_total, "created": 0}
     seeded_before = int(state.get("seeded", 0))
     with httpx.Client(base_url=lb, timeout=30, transport=app_transport) as c:
         total = api_total(c)
@@ -346,6 +374,8 @@ def run_seed(lb: str, clock_admin: str, spec: MessagesSpec, state_path: Path, ou
                "batches": 0, "errors": []}
     if users_info is not None:
         summary["users"] = users_info
+    if follows_info is not None:
+        summary["follows"] = follows_info
     if n == 0:
         summary["seconds"] = round(time.monotonic() - t_start, 3)
         write_summary(out_dir, summary)

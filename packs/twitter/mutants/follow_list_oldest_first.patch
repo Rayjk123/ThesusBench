@@ -1,0 +1,11 @@
+--- a/app.py
++++ b/app.py
+@@ -662,7 +662,7 @@
+     with pool.connection() as conn:
+         return conn.execute(
+             f"SELECT {PROFILE_COLUMNS}, f.followed_at FROM follows f JOIN users u ON u.id = f.{member}"
+-            f" WHERE f.{owner} = %s{boundary} ORDER BY f.followed_at DESC, f.{member} DESC LIMIT %s",
++            f" WHERE f.{owner} = %s{boundary} ORDER BY f.followed_at ASC, f.{member} ASC LIMIT %s",
+             (*args, limit + 1),
+         ).fetchall()
+ 

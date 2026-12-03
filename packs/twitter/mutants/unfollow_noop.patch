@@ -1,0 +1,11 @@
+--- a/app.py
++++ b/app.py
+@@ -648,7 +648,7 @@
+                 (follower_id, followed_id, clock_now()),
+             )
+         else:
+-            conn.execute("DELETE FROM follows WHERE follower_id = %s AND followed_id = %s",
++            conn.execute("DELETE FROM follows WHERE follower_id = %s AND followed_id = %s AND FALSE",
+                          (follower_id, followed_id))
+ 
+ 

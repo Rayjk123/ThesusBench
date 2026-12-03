@@ -300,9 +300,10 @@ def background(stack: str, stage_dir: Path, rate_scale: float = 0.1,
         return None
     pool = max(20, int(spec.pool * rate_scale))
     tokens = max(10, int(spec.tokens * rate_scale)) if spec.tokens else 0
-    proc = K6Process(stack, spec.dir, spec.script, _bg_dir(stack),
-                     k6_env(spec, rate_scale=rate_scale, duration_s=BG_MAX_S, pool=pool, tokens=tokens,
-                            mix=mix, anon_writes_401_ok=anon_writes_401_ok), name_hint="k6bg")
+    env = k6_env(spec, rate_scale=rate_scale, duration_s=BG_MAX_S, pool=pool, tokens=tokens,
+                 mix=mix, anon_writes_401_ok=anon_writes_401_ok)
+    env["BACKGROUND_TRAFFIC"] = 1
+    proc = K6Process(stack, spec.dir, spec.script, _bg_dir(stack), env, name_hint="k6bg")
     if not proc.started.wait(start_timeout_s) and not proc.running():
         tail = proc.log_path.read_text()[-1500:] if proc.log_path.exists() else ""
         raise LoadRunError(f"background k6 exited before starting on {stack}:\n{tail}")

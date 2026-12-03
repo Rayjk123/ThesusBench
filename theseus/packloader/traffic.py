@@ -15,7 +15,9 @@ from theseus.data.seed import find_spec as find_seed
 
 OP_WORDS = {"get": "read one message", "post": "create", "patch": "edit",
             "delete": "delete", "list": "list", "login": "log in",
-            "walk": "load more (next page with a cursor)", "user_list": "list one user's messages"}
+            "walk": "load more (next page with a cursor)", "user_list": "list one user's messages",
+            "profile": "read a profile", "follow_list": "read a follow list",
+            "feed": "read the home feed", "explore": "read Explore"}
 NAME_WORDS = {"get": "reads of one message", "post": "creates", "patch": "edits",
               "delete": "deletes", "list": "list requests", "login": "logins",
               "walk": "cursor pages up to page 99", "walk_deep": "cursor pages 100 and deeper",
@@ -87,7 +89,9 @@ def traffic_section(stage_dir: Path) -> str:
         lines.append(f"- People scroll: \"load more\" walks follow the cursor up to page "
                      f"{_n(spec.walk_pages)} at {_n(spec.walk_limit)} messages a page, and every depth "
                      "counts toward the target.")
-    if spec.tokens:
+    if spec.tokens and "follow" in spec.mix:
+        lines.append(f"- Follow changes come from about {_n(spec.tokens)} signed-in users.")
+    elif spec.tokens:
         lines.append(f"- Writes come from about {_n(spec.tokens)} signed-in users, each editing only "
                      "their own messages; reads are anonymous.")
     if spec.p95_ms is not None:

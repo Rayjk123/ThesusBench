@@ -1,0 +1,11 @@
+--- a/app.py
++++ b/app.py
+@@ -631,7 +631,7 @@
+ 
+ PROFILE_COLUMNS = """
+     u.id, u.username, u.created_at,
+-    (SELECT count(*) FROM follows WHERE followed_id = u.id),
++    0,
+     (SELECT count(*) FROM follows WHERE follower_id = u.id)
+ """
+ 

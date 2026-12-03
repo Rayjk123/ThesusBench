@@ -95,7 +95,8 @@ def test_users_me_needs_token(api):
 
 def test_get_user_by_name(api):
     r = api.anonymous().get(f"/users/{api.username}")
-    assert r.status_code == 200 and r.json() == api.user
+    assert r.status_code == 200, r.text
+    assert {key: r.json()[key] for key in api.user} == api.user
 
 
 @pytest.mark.parametrize("name", ["nobody_here_x1", "No_Such", "a", "x" * 21, "a.b", "%24ne"],

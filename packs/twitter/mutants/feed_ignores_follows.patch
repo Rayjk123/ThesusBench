@@ -1,0 +1,11 @@
+--- a/app.py
++++ b/app.py
+@@ -863,7 +863,7 @@
+             f"""
+             WITH authors AS (
+                 SELECT %s::bigint AS id
+-                UNION ALL SELECT followed_id FROM follows WHERE follower_id = %s
++                UNION ALL SELECT followed_id FROM follows WHERE follower_id = %s AND FALSE
+             )
+             SELECT {COLUMNS}
+             FROM authors

@@ -144,3 +144,35 @@
   base: '05'
   expect_failing:
   - 05.feature.user_list_only_their_messages
+- name: follow_count_zero
+  base: '06'
+  expect_failing:
+  - 06.feature.counts_and_idempotency
+- name: unfollow_noop
+  base: '06'
+  expect_failing:
+  - 06.feature.counts_and_idempotency
+- name: follow_list_oldest_first
+  base: '06'
+  expect_failing:
+  - 06.feature.order_and_refollow
+- name: follow_list_ignores_limit
+  base: '06'
+  expect_failing:
+  - 06.feature.order_and_refollow
+- name: feed_excludes_own
+  base: '07'
+  expect_failing:
+  - 07.feature.empty_and_own_feed
+- name: feed_ignores_follows
+  base: '07'
+  expect_failing:
+  - 07.feature.follow_graph_and_messages_are_live
+- name: feed_repeats_first_page
+  base: '07'
+  expect_failing:
+  - 07.feature.feed_cursor_advances
+- name: explore_uses_old_link
+  base: '07'
+  expect_failing:
+  - 07.feature.explore_lists_public_messages

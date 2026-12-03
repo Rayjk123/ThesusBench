@@ -32,3 +32,13 @@ stages:
     title: Cursor paging
     contradiction: {type: reversal, of: [3]}
     services: [postgres, mongo]
+  - number: 6
+    slug: follows
+    title: Follow and unfollow
+    contradiction: null
+    services: [postgres, mongo]
+  - number: 7
+    slug: home-feed
+    title: Home feed
+    contradiction: {type: reversal, of: [2, 3, 5]}
+    services: [postgres, mongo]

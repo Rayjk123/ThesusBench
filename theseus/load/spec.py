@@ -11,7 +11,8 @@ _DUR = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*(ms|s|m|h)?\s*$")
 _UNIT = {"ms": 0.001, "s": 1, "m": 60, "h": 3600, None: 1}
 # walk (load the next page with a cursor) and user_list (one user's messages) are ops a stage's
 # own script defines in `custom`; the shared library doesn't implement them (stage 5 on).
-OPS = ("get", "post", "patch", "delete", "list", "login", "walk", "user_list")
+OPS = ("get", "post", "patch", "delete", "list", "login", "walk", "user_list",
+       "profile", "follow_list", "follow", "unfollow", "feed", "explore")
 ACTIONS = ("kill_replica",)
 
 

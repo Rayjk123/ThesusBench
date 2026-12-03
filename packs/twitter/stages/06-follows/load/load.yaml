@@ -1,0 +1,11 @@
+script: follows.js
+rate: 300
+duration: 120s
+warmup: 15s
+pool: 0
+tokens: 100
+mix: {profile: 30, follow_list: 30, follow: 15, unfollow: 15, list: 10}
+thresholds:
+  p95_ms: 100
+  error_rate: 0.001
+lost_writes: off

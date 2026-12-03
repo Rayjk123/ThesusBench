@@ -1,0 +1,22 @@
+retires:
+  - 02.feature.*
+  - 02.security.*
+  - 03.feature.walk_all_pages
+  - 04.feature.author_in_list
+  - 04.feature.reads_are_public
+  - 04.feature.reads_ignore_a_bad_token
+  - 04.retirement.anonymous_create_401
+  - 05.feature.walk_237_messages
+  - 05.feature.drift_create_between_pages
+  - 05.feature.delete_last_item_of_page
+  - 05.feature.frozen_clock_ties
+  - 05.feature.cursor_works_a_day_later
+  - 05.feature.global_walk_across_replicas_is_ordered
+  - 05.feature.links_next_and_cursor_format
+  - 05.feature.foreign_cursors
+  - 05.security.hostile_cursor[*]
+  - 05.security.bracketed_cursor[*]
+  - 05.security.cursor_payload_list
+  - 05.security.cursor_from_another_endpoint
+  - 05.retirement.*
+reason: GET /messages returns 410; the global list is now GET /explore.

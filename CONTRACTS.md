@@ -256,6 +256,11 @@ database. Seeding and ledger writes go through the public API only.
 optional; a stage without one inherits the previous stage's spec (a top-up to the same
 target is a no-op). Stage 1 seeds 10,000 messages, stages 2 and 3 seed 100,000.
 
+A seed spec may include `follows: {target_total, largest_inbound, max_outbound, concurrency}`
+when signed-in users are available. The seeder generates a deterministic graph over the seeded
+users and creates its edges via idempotent follow requests. The stack seed state records a
+completed graph so a later stage inheriting the same spec can reuse it.
+
 **Ledger writer.** `stages/NN/persistence/write.py` (optional) defines
 `write(client: httpx.Client, stage: int, rng: random.Random) -> list[dict]`. `client` has
 the LB as `base_url`. It creates, edits and deletes through the API and returns the
@@ -279,6 +284,10 @@ delete), and any connection failure.
 orchestrator copies it into `checkpoints/NN/` and back on a restore or forked start.
 Nothing else may write to production while it seeds, because the clock is frozen in the
 past during seeding.
+
+The load runner sets `BACKGROUND_TRAFFIC=1` only for rollout background traffic. A previous
+stage's load script may use it to recognize a documented response from the new version during
+a rolling deploy.
 
 ## 11. Load and chaos (`theseus/load/api.py`)
 

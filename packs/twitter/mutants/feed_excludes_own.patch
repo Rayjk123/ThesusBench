@@ -1,0 +1,11 @@
+--- a/app.py
++++ b/app.py
+@@ -862,7 +862,7 @@
+         return conn.execute(
+             f"""
+             WITH authors AS (
+-                SELECT %s::bigint AS id
++                SELECT %s::bigint AS id WHERE FALSE
+                 UNION ALL SELECT followed_id FROM follows WHERE follower_id = %s
+             )
+             SELECT {COLUMNS}

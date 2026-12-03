@@ -1,0 +1,14 @@
+users:
+  target_total: 3000
+  concurrency: 8
+messages:
+  target_total: 100000
+  span: 365d
+  batch: 500
+  body: { generator: corpus, lengths: [5, 280], emoji_rate: 0.05 }
+  concurrency: 32
+  authors: { distribution: zipf, s: 1.1 }
+follows:
+  target_total: 150000
+  largest_inbound: 2500
+  max_outbound: 500

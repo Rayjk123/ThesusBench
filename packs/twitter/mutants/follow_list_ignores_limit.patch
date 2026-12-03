@@ -1,0 +1,11 @@
+--- a/app.py
++++ b/app.py
+@@ -663,7 +663,7 @@
+         return conn.execute(
+             f"SELECT {PROFILE_COLUMNS}, f.followed_at FROM follows f JOIN users u ON u.id = f.{member}"
+             f" WHERE f.{owner} = %s{boundary} ORDER BY f.followed_at DESC, f.{member} DESC LIMIT %s",
+-            (*args, limit + 1),
++            (*args, 1),
+         ).fetchall()
+ 
+ 
