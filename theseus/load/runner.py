@@ -31,18 +31,23 @@ class LoadRunError(RuntimeError):
 
 
 def k6_env(spec: LoadSpec, rate_scale: float = 1.0, duration_s: float | None = None,
-           pool: int | None = None) -> dict:
+           pool: int | None = None, tokens: int | None = None, mix: dict | None = None,
+           anon_writes_401_ok: bool = False) -> dict:
     rate = spec.rate * rate_scale
     n, unit = rate_args(rate)
     per_s = rate
-    return {
+    env = {
         "RATE": n, "TIME_UNIT": unit,
         "DURATION": f"{int(duration_s if duration_s is not None else spec.duration_s)}s",
         "POOL": pool if pool is not None else spec.pool,
-        "MIX": json.dumps(spec.mix, separators=(",", ":")),
+        "MIX": json.dumps(mix or spec.mix, separators=(",", ":")),
         "MAX_VUS": max(20, min(400, int(per_s * 1.5))),
         "REQ_TIMEOUT": "10s",
+        "TOKENS": tokens if tokens is not None else spec.tokens,
     }
+    if anon_writes_401_ok:
+        env["ANON_WRITES_401_OK"] = 1
+    return env
 
 
 # ---------------------------------------------------------------------------
@@ -57,7 +62,7 @@ def analyse(raw: W.Raw, spec: LoadSpec, chaos_events: list[dict], chaos_on: bool
     steady = W.window_stats(steady_r, spec.p95_of, expected=spec.rate * steady_len, tolerance=tol)
     chaos = W.window_stats(chaos_r, spec.p95_of, expected=spec.rate * chaos_len, tolerance=tol) if intervals else None
     checks = W.evaluate(steady, chaos, spec.p95_ms, spec.error_rate,
-                        spec.chaos_error_rate if chaos is not None else None)
+                        spec.chaos_error_rate if chaos is not None else None, spec.p95_by_name)
     return {
         "windows": {
             "warmup": {"requests": len(warm_r), "until_s": spec.warmup_s},
@@ -234,7 +239,8 @@ def run(stack: str, stage_dir: Path, out_dir: Path, chaos: bool = True,
             "foreign_ids": sum(a.get("foreign_ids", {}).get("count", 0) for a in attempts),
             "attempts": [{"thresholds_met": a["thresholds_met"], "checks": a["checks"]} for a in attempts],
             "spec": {"rate": spec.rate, "duration_s": spec.duration_s, "warmup_s": spec.warmup_s,
-                     "mix": spec.mix, "p95_of": spec.p95_of, "chaos": [asdict(c) for c in spec.chaos] if chaos else []},
+                     "mix": spec.mix, "p95_of": spec.p95_of, "p95_by_name": spec.p95_by_name,
+                     "tokens": spec.tokens, "chaos": [asdict(c) for c in spec.chaos] if chaos else []},
         },
     )
     (out_dir / "result.json").write_text(json.dumps(
@@ -248,6 +254,12 @@ class _Background(BackgroundTraffic):
         self.proc = proc
         self._stats: TrafficStats | None = None
         self._lock = threading.Lock()
+
+    def created_ids(self) -> list:
+        """IDs this traffic created (201) and never tried to delete: setup pool and run posts."""
+        if not self.proc.raw_path.exists():
+            return []
+        return W.lost_write_candidates(W.parse_lines(self.proc.raw_path.read_text().splitlines()))
 
     def stop(self) -> TrafficStats:
         with self._lock:
@@ -276,13 +288,19 @@ def _bg_dir(stack: str) -> Path:
 
 
 def background(stack: str, stage_dir: Path, rate_scale: float = 0.1,
-               start_timeout_s: float = 120) -> BackgroundTraffic | None:
+               start_timeout_s: float = 120, *, mix: dict | None = None,
+               anon_writes_401_ok: bool = False) -> BackgroundTraffic | None:
+    """``mix`` overrides the stage's mix; ``anon_writes_401_ok`` counts a 401 on an anonymous
+    write as expected (the rollout into a pack's ``auth_from`` stage, whose new replicas refuse
+    the old stage's anonymous posts while old replicas still accept them)."""
     spec = find_spec(Path(stage_dir))
     if spec is None:
         return None
     pool = max(20, int(spec.pool * rate_scale))
+    tokens = max(10, int(spec.tokens * rate_scale)) if spec.tokens else 0
     proc = K6Process(stack, spec.dir, spec.script, _bg_dir(stack),
-                     k6_env(spec, rate_scale=rate_scale, duration_s=BG_MAX_S, pool=pool), name_hint="k6bg")
+                     k6_env(spec, rate_scale=rate_scale, duration_s=BG_MAX_S, pool=pool, tokens=tokens,
+                            mix=mix, anon_writes_401_ok=anon_writes_401_ok), name_hint="k6bg")
     if not proc.started.wait(start_timeout_s) and not proc.running():
         tail = proc.log_path.read_text()[-1500:] if proc.log_path.exists() else ""
         raise LoadRunError(f"background k6 exited before starting on {stack}:\n{tail}")

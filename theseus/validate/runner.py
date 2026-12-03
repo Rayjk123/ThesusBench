@@ -331,13 +331,35 @@ def rollout_mutant_job(ctx: Ctx, m: Mutant, run_dir: Path | None) -> dict[str, A
                                                                  "seed_state.json"))
         ctx.steps.restore(stack, "reference-base")
         r = ctx.steps.rollout(stack, tag, pack.stage(prev).dir, d)
+        info = _read(d / "rollout.json") or {}
+        persistence = None
+        if r.ok and info.get("ledger_records"):
+            # Rollout into the pack's auth_from stage: the messages old replicas accepted during
+            # the rollout join the checkpoint's ledger, then lifecycle step 8's check runs.
+            persistence = _rollout_persistence(ctx, n, stack, ck, info["ledger_records"], d)
     finally:
         _down(ctx, stack)
-    info = _read(d / "rollout.json") or {}
-    caught = r.errors > 0 or r.rolled_back or not r.ok
+    p_failed = (persistence or {}).get("failed", 0)
+    caught = r.errors > 0 or r.rolled_back or not r.ok or p_failed > 0
     return {"caught": caught, "ok": r.ok, "rolled_back": r.rolled_back, "requests": r.requests,
             "errors": r.errors, "error_rate": r.error_rate, "traffic": info.get("traffic"),
-            "error_samples": (info.get("error_samples") or [])[:3], "base_checkpoint": str(ck)}
+            "error_samples": (info.get("error_samples") or [])[:3], "base_checkpoint": str(ck),
+            "persistence": persistence}
+
+
+def _rollout_persistence(ctx: Ctx, n: int, stack: str, ck: Path, records: list[dict], d: Path) -> dict[str, Any]:
+    from theseus.data import ledger as data_ledger
+
+    ledger = d / "ledger.jsonl"
+    shutil.copy2(ck / "ledger.jsonl", ledger)
+    data_ledger.append(ledger, data_ledger.validate(records, n, ledger))
+    ep = ctx.steps.stack_dir(stack) / "endpoints.json"
+    o = _grade(ctx, n, ep, d / "results", ["persistence"], "rollout-mutant", d / "grade-persistence",
+               ledger=ledger, empty=False)
+    tests = _tests(d / "results", n)
+    failed = [t["id"] for t in tests if t["outcome"] == "failed"]
+    return {"rollout_records": len(records), "checked": len(tests), "failed": len(failed),
+            "failed_sample": failed[:10], "grader_errors": o.errors}
 
 
 # ----------------------------------------------------------------------------- driver

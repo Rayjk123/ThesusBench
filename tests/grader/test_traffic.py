@@ -51,3 +51,29 @@ def test_twitter_tickets_end_with_traffic():
     p = load_pack(ROOT / "packs" / "twitter")
     for st in p.stages:
         assert "## Traffic" in p.render_ticket(st.number)
+
+
+def test_auth_stage_tokens_and_login_target(tmp_path):
+    d = tmp_path / "04-a"
+    (d / "load").mkdir(parents=True)
+    (d / "load" / "auth.js").write_text("export default function () {}\n")
+    (d / "load" / "load.yaml").write_text(yaml.safe_dump({
+        "script": "auth.js", "rate": 30, "duration": "120s", "tokens": 200,
+        "mix": {"list": 70, "post": 20, "patch": 5, "login": 5},
+        "thresholds": {"p95_ms": 100, "p95_of": ["list", "post", "patch"],
+                       "p95_by_name": {"login": 500}, "error_rate": 0.001}}))
+    (d / "seed").mkdir()
+    (d / "seed" / "spec.yaml").write_text(yaml.safe_dump({"users": {"target_total": 1000},
+                                                          "messages": {"target_total": 10000}}))
+    t = traffic_section(d)
+    assert "about 1,000 users" in t and "about 10,000 messages" in t
+    assert "70% list, 20% create, 5% " in t and "5% edit" in t and "5% log in" in t
+    assert "about 200 signed-in users" in t
+    assert "95% of list requests, creates and edits answered within 100 ms" in t
+    assert "95% of logins answered within 500 ms" in t
+
+
+def test_p95_except_named(tmp_path):
+    d = _stage(tmp_path, "01-a", 30, None, p95_by_name={"get": 500})
+    assert "95% of requests other than reads of one message answered within 50 ms" in traffic_section(d)
+    assert "95% of reads of one message answered within 500 ms" in traffic_section(d)

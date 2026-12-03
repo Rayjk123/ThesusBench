@@ -495,6 +495,14 @@ class Orchestrator:
             if rolled_out:
                 def persistence():
                     ep = self.steps.stack_dir(self.prod) / "endpoints.json"
+                    # Messages the old replicas accepted during the rollout into the pack's
+                    # auth_from stage (theseus.data.rollout) join the ledger before the check.
+                    rrec = (_read_json(sdir / "rollout.json") or {}).get("ledger_records") or []
+                    if rrec:
+                        from theseus.data import ledger as data_ledger
+
+                        data_ledger.append(self.ledger, data_ledger.validate(rrec, n, self.ledger))
+                        extra["rollout_ledger_records"] = len(rrec)
                     o = steps.grade(self.pack.root, n, ep, self.results, suites=["persistence"], commit=commit,
                                     ledger=self.ledger, take_empty_snapshot=False,
                                     work_dir=sdir / "grade" / "persistence")
@@ -677,3 +685,10 @@ class Orchestrator:
             shutil.copy2(ck / "seed_state.json", self.steps.stack_dir(self.prod) / "seed_state.json")
         self.meta["fork_base"] = {"stage": base, "checkpoint": str(ck), "image": image}
         self._save_meta()
+
+
+def _read_json(p: Path) -> Any:
+    try:
+        return json.loads(Path(p).read_text())
+    except (OSError, ValueError):
+        return None

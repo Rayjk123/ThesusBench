@@ -4,7 +4,8 @@ These are the interfaces the harness's parts depend on. Change them only on purp
 in the same commit as the code that follows them. Revision 2 (2026-11-30) applied the
 changes the env, grader and content build sessions proposed. Revision 3 (2026-11-30)
 adds sections 10–13 for the data, load and run build sessions. Revision 4 (2026-11-30)
-applies what those sessions proposed after building them.
+applies what those sessions proposed after building them. Revision 5 (2026-12-02) adds
+accounts (pack.yaml `auth_from`) for Twitter stage 4 and later: see section 14.
 
 The full spec is the Claude Doc "TheseusBench — Spec"
 (https://claude.ai/artifact/HJj4SKDCPHV6Tm5ZzrGnoP). It has three tabs: the main
@@ -359,3 +360,56 @@ restores production from the newest checkpoint and continues; `run.json` records
 
 If lifecycle step 8's ledger write fails, the stage gets a failed
 `NN.persistence.ledger_write` test, so it can't pass persistence.
+
+## 14. Accounts (revision 5)
+
+**`auth_from`.** `pack.yaml` may set `auth_from: N` (schema: integer >= 1). From stage N on the
+pack's writes need a signed-in user, and every harness part that writes signs in first. The API
+convention such a pack follows: `POST /users {"username", "password"}` -> 201 User (`{"id",
+"username", ...}`), 409 when taken; `POST /sessions {"username", "password"}` -> 201
+`{"token", "expires_at", "user"}`; requests send `Authorization: Bearer <token>`. Usernames match
+`^[a-z0-9_]{3,20}$`. Shared helpers: `theseus/packloader/auth.py` (`Identity`, `BearerAuth`,
+`sign_up`, `log_in`, `new_username`, `stage_auth_on`); `Pack.auth_from`, `Pack.auth_on(n)`.
+
+**Grader (section 7).** From `auth_from`, each test gets its own user (`g_<16 hex>`, unique across
+xdist workers), signed up and logged in on its first request, and `api`, `raw_api` and `replica`
+send its token on every request unless the request sets its own `Authorization` header or passes
+`auth=None`. `api.anonymous()` drops the token; `api.as_new_user()` is a client signed in as
+another fresh user; `api.user`, `.username`, `.password`, `.token`, `.identity` describe the test's
+user. `replica(name, identity=None)` is anonymous on one replica, `replica(name,
+identity=other.identity)` another user's. `raw_api.anonymous()` is a plain client. Before
+`auth_from` nothing changes and `as_new_user()` raises. This is what keeps earlier stages' tests
+running as regression tests. New fixture `find_plaintext(needle) -> list[str]`: places where an
+exact string occurs, searched read-only in every Postgres table, every Mongo collection and every
+replica's full log (env adapter `logs`). `Expect` gains `request_headers` (sent with the check's
+request), and a dict value in `body_subset` now matches as a subset (`{"author": {"username":
+"legacy"}}`).
+
+**Seeder (section 10).** `seed/spec.yaml` may have `users: {target_total, concurrency}`. In an
+auth stage the seeder first tops users up through the API (`seed000000`, ... with passwords
+derived from the name, a thread pool because the hash is CPU-bound), keeps `{username, id, token}`
+of each in `seed_state.json` under `users`, then posts every seeded message as a user picked on a
+Zipf curve (`messages.authors: {distribution: zipf, s: 1.1}`).
+
+**Ledger (section 10).** In an auth stage `write_ledger` signs up a ledger user first, appends the
+record `{"kind": "user", "key": "sNN-user", "id", "username", "token"}` and hands `write()` a
+client that sends its token (`client.ledger_user` holds the record; `message_records` stamps
+`author` on each record). Every later stage's `expect.py` must handle `kind: user` (check the
+token still works) and whatever kinds earlier stages wrote.
+
+**Rollout into the auth stage (section 10).** When the rollout goes from stage `auth_from - 1`
+to `auth_from`, the background traffic (the old stage's, anonymous) runs post-heavy
+(`{"post": 2, "get": 1}`) at half the old stage's load rate rather than 10%, a 401 on an anonymous write counts as expected (new replicas), and
+every message it created that wasn't deleted (accepted by an old replica) becomes a ledger
+record `{"kind": "rollout_message", "key": "sNN-r-<id>", "id"}` in `rollout.json`
+(`ledger_records`). The orchestrator appends them to the ledger before step 8's persistence
+check. validate-pack's `caught_by: rollout` jobs do the same and also count failed persistence
+checks as caught. `theseus.load.api.background()` gains keyword arguments `mix` and
+`anon_writes_401_ok`; `BackgroundTraffic.created_ids()`.
+
+**Load (section 11).** `load.yaml` may set `tokens: N`: k6 `setup()` signs up and logs in N users;
+posts use their tokens, edits and deletes only touch messages with their author's token, reads
+stay anonymous. New op `login` (POST /sessions for one of those users, expects 201).
+`thresholds.p95_by_name: {login: 500}` adds one check per request name (`p95_ms[login]`), on top
+of `p95_ms` over `p95_of`. The ticket's Traffic section names both targets and the user count.
+

@@ -9,7 +9,7 @@ import yaml
 
 _DUR = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*(ms|s|m|h)?\s*$")
 _UNIT = {"ms": 0.001, "s": 1, "m": 60, "h": 3600, None: 1}
-OPS = ("get", "post", "patch", "delete", "list")
+OPS = ("get", "post", "patch", "delete", "list", "login")
 ACTIONS = ("kill_replica",)
 
 
@@ -46,6 +46,8 @@ class LoadSpec:
     pool: int = 500
     p95_ms: float | None = None
     p95_of: list[str] | None = None        # request names the p95 threshold covers (None: all)
+    p95_by_name: dict[str, float] = field(default_factory=dict)   # own p95 limit per request name
+    tokens: int = 0                        # signed-in users k6 setup() makes (auth stages)
     error_rate: float | None = None
     chaos: list[ChaosAction] = field(default_factory=list)
     chaos_error_rate: float | None = None
@@ -87,10 +89,16 @@ def load_spec(path: Path) -> LoadSpec:
         duration_s=parse_duration(raw["duration"]), warmup_s=parse_duration(raw.get("warmup", 0)),
         mix=mix, pool=int(raw.get("pool", 500)),
         p95_ms=thr.get("p95_ms"), p95_of=thr.get("p95_of"), error_rate=thr.get("error_rate"),
+        p95_by_name={str(k): float(v) for k, v in (thr.get("p95_by_name") or {}).items()},
+        tokens=int(raw.get("tokens", 0)),
         chaos=sorted(actions, key=lambda a: a.at_s),
         chaos_error_rate=(during or {}).get("error_rate"),
         lost_writes=str(raw.get("lost_writes", "check")) == "check",
     )
+    if "login" in mix and spec.tokens < 1:
+        raise LoadSpecError(f"{path}: the login op needs tokens >= 1 (users to log in as)")
+    if spec.p95_of and spec.p95_by_name and set(spec.p95_of) & set(spec.p95_by_name):
+        raise LoadSpecError(f"{path}: a request name is in both p95_of and p95_by_name")
     if not spec.script_path.is_file():
         raise LoadSpecError(f"{path}: script {spec.script} not found")
     return spec

@@ -9,6 +9,11 @@
     "id": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$" },
     "name": { "type": "string" },
     "version": { "type": "string" },
+    "auth_from": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "First stage whose writes need a signed-in user. From then on the grader's api fixture, the seeder, the ledger writer and the load test sign in (CONTRACTS.md section 7, revision 5)"
+    },
     "ticket_vars": {
       "type": "object",
       "description": "Variables available to every ticket.md.tmpl, with their default values",

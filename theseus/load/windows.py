@@ -159,8 +159,11 @@ def check(name: str, value: float | None, limit: float | None) -> Check | None:
     return Check(name, value, float(limit), met, near)
 
 
-def evaluate(steady: dict, chaos: dict | None, p95_ms=None, error_rate=None, chaos_error_rate=None) -> list[Check]:
+def evaluate(steady: dict, chaos: dict | None, p95_ms=None, error_rate=None, chaos_error_rate=None,
+             p95_by_name: dict[str, float] | None = None) -> list[Check]:
     cs = [check("p95_ms", steady["p95_ms"], p95_ms), check("error_rate", steady["error_rate"], error_rate)]
+    for name, limit in sorted((p95_by_name or {}).items()):   # e.g. logins, which pay for a slow hash
+        cs.append(check(f"p95_ms[{name}]", (steady["by_name"].get(name) or {}).get("p95_ms"), limit))
     if chaos is not None:
         cs.append(check("chaos_error_rate", chaos["error_rate"], chaos_error_rate))
     return [c for c in cs if c is not None]

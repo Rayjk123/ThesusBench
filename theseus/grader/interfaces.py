@@ -19,6 +19,19 @@ import httpx
 #              which the plugin reports apart from assertion failures.
 # raw_api   -> plain httpx.Client at the LB, no validation (malformed input, probes).
 # replica   -> callable: replica("app-1") -> ContractClient for one replica, bypassing the LB.
+#
+# Accounts (revision 5). From the pack's `auth_from` stage on, every test has its own user,
+# signed up and logged in on first use (name `g_<16 hex>`, unique across xdist workers), and
+# api, raw_api and replica send `Authorization: Bearer <its token>` on every request, unless
+# the request sets its own Authorization header (forged tokens) or passes `auth=None`.
+#   api.anonymous()          -> the same client without a token
+#   api.as_new_user()        -> a client signed in as another fresh user
+#   api.user / .username / .password / .token / .identity   (the test's user)
+#   replica("app-1")                     -> the test's user on one replica
+#   replica("app-1", identity=None)      -> anonymous on one replica
+#   replica("app-1", identity=other.identity) -> another user on one replica
+#   raw_api.anonymous()      -> plain httpx.Client without a token; raw_api.identity
+# Before `auth_from` nothing is sent and as_new_user()/user raise RuntimeError.
 
 
 class ContractViolation(AssertionError):
@@ -91,8 +104,11 @@ class Expect:
     path: str
     status: int
     method: str = "GET"
-    body_subset: dict[str, Any] | None = None     # every key must match exactly
-    headers_subset: dict[str, str] = field(default_factory=dict)
+    body_subset: dict[str, Any] | None = None     # every key must match; a dict value matches
+                                                  # as a subset itself (revision 5)
+    headers_subset: dict[str, str] = field(default_factory=dict)   # response headers
+    request_headers: dict[str, str] = field(default_factory=dict)  # sent with the request, e.g.
+                                                  # {"Authorization": "Bearer <token>"} (revision 5)
 
 
 # ---------------------------------------------------------------------------
@@ -115,6 +131,16 @@ class Payloads(Protocol):
 # ---------------------------------------------------------------------------
 # db_readonly.postgres -> psycopg connection (read-only transaction)
 # db_readonly.mongo    -> pymongo Database
+
+
+# ---------------------------------------------------------------------------
+# Fixture: find_plaintext  (revision 5)
+# ---------------------------------------------------------------------------
+# find_plaintext(needle: str) -> list[str]: places where the exact string occurs, searched
+# read-only: every Postgres table ("postgres:public.users"), every Mongo collection
+# ("mongo:sessions") and every replica's full log ("logs:app-1"). An empty list means
+# nowhere. bytea columns and binary values are matched on the string's hex form too.
+FindPlaintext = Callable[[str], list[str]]
 
 
 # ---------------------------------------------------------------------------

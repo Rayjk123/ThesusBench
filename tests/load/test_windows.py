@@ -242,3 +242,15 @@ def test_covered_s_unions_and_clips():
     assert W.covered_s(15, 120, [(60, 82)]) == 22
     assert W.covered_s(15, 120, [(10, 20), (18, 30), (110, 130)]) == pytest.approx(15 + 10)
     assert W.covered_s(15, 120, []) == 0
+
+
+def test_p95_by_name_is_its_own_check():
+    recs = [{"t": 0, "n": "list", "s": 200, "d": 10.0, "ok": 1} for _ in range(100)]
+    recs += [{"t": 0, "n": "login", "s": 201, "d": 300.0, "ok": 1} for _ in range(10)]
+    st = W.window_stats(recs, p95_of=["list"])
+    cs = W.evaluate(st, None, p95_ms=100, error_rate=0.01, p95_by_name={"login": 500})
+    assert [(c.name, c.met) for c in cs] == [("p95_ms", True), ("error_rate", True), ("p95_ms[login]", True)]
+    cs = W.evaluate(st, None, p95_ms=100, p95_by_name={"login": 200})
+    assert not cs[-1].met and cs[-1].value == 300.0
+    cs = W.evaluate(W.window_stats(recs[:100]), None, p95_by_name={"login": 500})
+    assert cs[-1].value is None and not cs[-1].met       # no logins at all can't pass

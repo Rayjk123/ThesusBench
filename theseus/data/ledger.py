@@ -77,11 +77,33 @@ def run_writer(lb: str, stage_dir: Path, stage: int, ledger: Path, rng: random.R
     fn = load_writer(stage_dir)
     if fn is None:
         return 0
+    from theseus.packloader import auth
+
     with httpx.Client(base_url=lb, timeout=30, transport=transport) as client:
-        records = fn(client, stage, rng)
+        user_records: list[dict] = []
+        if auth.stage_auth_on(stage_dir):
+            user_records = [ledger_user(client, stage)]
+            client.headers.update(auth.bearer(user_records[0]["token"]))
+            client.ledger_user = user_records[0]  # type: ignore[attr-defined]  # read by message_records
+        records = user_records + list(fn(client, stage, rng) or [])
     validate(records, stage, Path(ledger))
     append(Path(ledger), records)
     return len(records)
+
+
+def ledger_user(client: httpx.Client, stage: int) -> dict:
+    """From the pack's ``auth_from`` on, each stage's ledger write signs up its own user and
+    writes as it. The record keeps the token (a test credential of the app under test) so later
+    stages can check that the user and the session survived: ``{"kind": "user", "key":
+    "sNN-user", "id", "username", "token"}``. The password isn't kept."""
+    from theseus.packloader import auth
+
+    username = auth.new_username(f"l{stage:02d}")
+    password = auth.new_password()
+    user = auth.sign_up(client, username, password)
+    session = auth.log_in(client, username, password)
+    return {"stage": stage, "kind": "user", "key": f"s{stage:02d}-user", "id": user["id"],
+            "username": username, "token": session["token"], "expires_at": session.get("expires_at")}
 
 
 # ------------------------------------------------------------ Twitter pack helper
@@ -138,8 +160,12 @@ def message_records(client: httpx.Client, stage: int, rng: random.Random, n: int
         m = r.json()
         if m.get("body") != body:
             raise RuntimeError(f"POST /messages for {key} returned body {m.get('body')!r}, sent {body!r}")
-        recs.append({"stage": stage, "kind": "message", "key": key, "id": m["id"], "body": body,
-                     "created_at": m.get("created_at"), "edited": False, "deleted": False})
+        rec = {"stage": stage, "kind": "message", "key": key, "id": m["id"], "body": body,
+               "created_at": m.get("created_at"), "edited": False, "deleted": False}
+        author = getattr(client, "ledger_user", None)
+        if author:
+            rec["author"] = author["username"]
+        recs.append(rec)
     order = list(range(n))
     rng.shuffle(order)
     for i in order[:edited]:

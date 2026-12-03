@@ -39,6 +39,10 @@ class BackgroundTraffic:
     def stop(self) -> TrafficStats:
         raise NotImplementedError
 
+    def created_ids(self) -> list:
+        """IDs the traffic created (201) and never tried to delete (revision 5). Read after stop()."""
+        return []
+
 
 def run(stack: str, stage_dir: Path, out_dir: Path, chaos: bool = True) -> LoadResult | None:
     """Lifecycle step 10. Returns None if the stage has no load/load.yaml."""
@@ -46,7 +50,11 @@ def run(stack: str, stage_dir: Path, out_dir: Path, chaos: bool = True) -> LoadR
     return runner.run(stack, stage_dir, out_dir, chaos=chaos)
 
 
-def background(stack: str, stage_dir: Path, rate_scale: float = 0.1) -> BackgroundTraffic | None:
-    """Start the stage's load mix at rate_scale of its rate, open-ended. None if no load.yaml."""
+def background(stack: str, stage_dir: Path, rate_scale: float = 0.1, *, mix: dict | None = None,
+               anon_writes_401_ok: bool = False) -> BackgroundTraffic | None:
+    """Start the stage's load mix at rate_scale of its rate, open-ended. None if no load.yaml.
+
+    Revision 5: ``mix`` overrides the stage's mix and ``anon_writes_401_ok`` counts a 401 on an
+    anonymous write as expected (used by the rollout into a pack's ``auth_from`` stage)."""
     from theseus.load import runner
-    return runner.background(stack, stage_dir, rate_scale)
+    return runner.background(stack, stage_dir, rate_scale, mix=mix, anon_writes_401_ok=anon_writes_401_ok)

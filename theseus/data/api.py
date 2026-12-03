@@ -39,7 +39,10 @@ def seed(stack: str, stage_dir: Path, out_dir: Path) -> SeedResult:
     eps = env_api.endpoints(stack)
     state = stack_dir(stack) / _seed.STATE_FILE
     rng = random.Random(f"seed:{stack}:{Path(stage_dir).name}:{_seed.read_state(state).get('seeded', 0)}")
-    s = _seed.run_seed(eps["lb"], eps["clock_admin"], spec, state, Path(out_dir), rng)
+    from theseus.packloader.auth import stage_auth_on
+
+    s = _seed.run_seed(eps["lb"], eps["clock_admin"], spec, state, Path(out_dir), rng,
+                       auth=stage_auth_on(Path(stage_dir)))
     return SeedResult(created=s["created"], total=spec.target_total, seconds=s["seconds"])
 
 

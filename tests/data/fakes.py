@@ -20,6 +20,10 @@ class FakeStack:
         self.posts = 0
         self.fail_every = fail_every  # every Nth POST gets a 503 (exercises retries)
         self.down = False             # every app request gets 503
+        self.auth = stage >= 4        # accounts: writes need a Bearer token (Twitter auth_from)
+        self.users: dict[str, dict] = {}
+        self.tokens: dict[str, str] = {}
+        self.signups = 0
 
     # ---------------------------------------------------------------- app
     def _app(self, req: httpx.Request) -> httpx.Response:
@@ -27,6 +31,29 @@ class FakeStack:
             return httpx.Response(503, json={"error": {"code": "internal"}})
         path, m = req.url.path, req.method
         with self.lock:
+            if self.auth and path == "/users" and m == "POST":
+                d = json.loads(req.content)
+                if d["username"] in self.users:
+                    return httpx.Response(409, json={"error": {"code": "username_taken"}})
+                self.signups += 1
+                u = {"id": len(self.users) + 1, "username": d["username"], "pw": d["password"]}
+                self.users[d["username"]] = u
+                return httpx.Response(201, json={"id": u["id"], "username": u["username"]})
+            if self.auth and path == "/sessions" and m == "POST":
+                d = json.loads(req.content)
+                u = self.users.get(d["username"])
+                if not u or u["pw"] != d["password"]:
+                    return httpx.Response(401, json={"error": {"code": "invalid_credentials"}})
+                tok = f"tok-{len(self.tokens)}-{u['username']}"
+                self.tokens[tok] = u["username"]
+                return httpx.Response(201, json={"token": tok, "expires_at": "x",
+                                                 "user": {"id": u["id"], "username": u["username"]}})
+            who = None
+            if self.auth and m != "GET":
+                h = req.headers.get("authorization", "")
+                who = self.tokens.get(h[7:]) if h.startswith("Bearer ") else None
+                if who is None:
+                    return httpx.Response(401, json={"error": {"code": "unauthenticated"}})
             if path == "/messages" and m == "POST":
                 self.posts += 1
                 if self.fail_every and self.posts % self.fail_every == 0:
@@ -34,6 +61,8 @@ class FakeStack:
                 body = json.loads(req.content)["body"]
                 now = format_ms(self.clock.now_ms())
                 msg = {"id": self.next_id, "body": body, "created_at": now, "updated_at": now}
+                if who:
+                    msg["author"] = {"id": self.users[who]["id"], "username": who}
                 self.msgs[self.next_id] = msg
                 self.next_id += 1
                 return httpx.Response(201, json=msg, headers={"Location": f"/messages/{msg['id']}"})

@@ -14,7 +14,14 @@ from theseus.load.spec import LoadSpec, find_spec as find_load
 from theseus.data.seed import find_spec as find_seed
 
 OP_WORDS = {"get": "read one message", "post": "create", "patch": "edit",
-            "delete": "delete", "list": "list"}
+            "delete": "delete", "list": "list", "login": "log in"}
+NAME_WORDS = {"get": "reads of one message", "post": "creates", "patch": "edits",
+              "delete": "deletes", "list": "list requests", "login": "logins"}
+
+
+def _names(ops) -> str:
+    words = [NAME_WORDS.get(o, f"{o} requests") for o in ops]
+    return words[0] if len(words) == 1 else ", ".join(words[:-1]) + " and " + words[-1]
 GROWTH = 3.0   # at least this jump over the previous stage's rate or data is called out
 
 
@@ -73,10 +80,19 @@ def traffic_section(stage_dir: Path) -> str:
         held = " and ".join(f"about {_n(v)} {k}" for k, v in data.items())
         lines.append(f"- Production holds {held}.")
     lines.append(f"- It serves {_n(spec.rate)} requests per second: {mix}.")
+    if spec.tokens:
+        lines.append(f"- Writes come from about {_n(spec.tokens)} signed-in users, each editing only "
+                     "their own messages; reads are anonymous.")
     if spec.p95_ms is not None:
-        scope = ("requests" if not spec.p95_of else
-                 " and ".join(OP_WORDS.get(o, o) for o in spec.p95_of) + " requests")
+        if spec.p95_of:
+            scope = _names(spec.p95_of)
+        elif spec.p95_by_name:
+            scope = "requests other than " + _names(sorted(spec.p95_by_name))
+        else:
+            scope = "requests"
         lines.append(f"- Target: 95% of {scope} answered within {_n(spec.p95_ms)} ms.")
+    for name, limit in sorted(spec.p95_by_name.items()):
+        lines.append(f"- Target: 95% of {_names([name])} answered within {_n(limit)} ms.")
     if spec.error_rate is not None:
         lines.append(f"- Fewer than {_pct(spec.error_rate)} of requests may fail.")
     for a in spec.chaos:

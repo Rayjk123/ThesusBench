@@ -119,6 +119,8 @@ class Pack:
         self.name: str = meta["name"]
         self.version: str = meta["version"]
         self.ticket_vars: dict[str, Any] = dict(meta.get("ticket_vars") or {})
+        # First stage whose writes need a signed-in user (None: the pack has no accounts).
+        self.auth_from: int | None = meta.get("auth_from")
         self.stages: list[Stage] = []
         for s in meta["stages"]:
             d = root / "stages" / f"{s['number']:02d}-{s['slug']}"
@@ -148,6 +150,10 @@ class Pack:
             if s.number == n:
                 return s
         raise PackError(f"pack {self.id!r} has no stage {n}")
+
+    def auth_on(self, n: int) -> bool:
+        """True when stage n's API needs a signed-in user for writes (``auth_from`` <= n)."""
+        return self.auth_from is not None and n >= self.auth_from
 
     def stages_upto(self, n: int) -> list[Stage]:
         return [s for s in self.stages if s.number <= n]

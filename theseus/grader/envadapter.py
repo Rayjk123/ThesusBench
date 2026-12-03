@@ -21,6 +21,8 @@ class EnvAdapter(Protocol):
     def start_replica(self, stack: str, replica: str) -> None: ...
     def restart_all(self, stack: str) -> None: ...
     def wait_healthy(self, stack: str, timeout_s: float = 120) -> None: ...
+    # Optional (find_plaintext): a service's container log, stdout and stderr.
+    def logs(self, stack: str, service: str, tail: int = 200) -> str: ...
 
 
 class RealEnvAdapter:
@@ -48,6 +50,11 @@ class RealEnvAdapter:
 
     def wait_healthy(self, stack: str, timeout_s: float = 120) -> None:
         self._api().wait_healthy(stack, timeout_s)
+
+    def logs(self, stack: str, service: str, tail: int = 200) -> str:
+        from theseus.env import stack as env_stack
+
+        return env_stack.logs(stack, service, tail)
 
 
 def load_adapter(spec: str | None = None) -> EnvAdapter:

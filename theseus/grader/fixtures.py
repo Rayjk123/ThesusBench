@@ -24,6 +24,7 @@ from theseus.grader.client import (
 from theseus.grader.envadapter import load_adapter
 from theseus.grader.ledger import FileLedger
 from theseus.grader.lib.payloads import Payloads
+from theseus.packloader.auth import Identity
 
 
 class HttpClock:
@@ -170,32 +171,59 @@ def theseus_http(request):
     c.close()
 
 
+def auth_on(request) -> bool:
+    """The pack's ``auth_from`` is at or below the stage being graded."""
+    st = _state(request)
+    return bool(st.pack is not None and st.stage is not None and st.pack.auth_on(st.stage))
+
+
+@pytest.fixture
+def theseus_identity(request, theseus_endpoints) -> Identity | None:
+    """The test's own user (from ``auth_from``): signed up and logged in on first use, with a
+    name unique across xdist workers. Shared by ``api``, ``raw_api`` and ``replica``."""
+    if not auth_on(request):
+        return None
+    return Identity(theseus_endpoints["lb"], prefix="g")
+
+
 # -- public fixtures -----------------------------------------------------
 
 @pytest.fixture
-def api(request, theseus_endpoints, theseus_validator, theseus_http):
-    c = ValidatingClient(theseus_endpoints["lb"], theseus_validator, theseus_http)
+def api(request, theseus_endpoints, theseus_validator, theseus_http, theseus_identity):
+    c = ValidatingClient(theseus_endpoints["lb"], theseus_validator, theseus_http,
+                         identity=theseus_identity, auth_lb=theseus_endpoints["lb"],
+                         auth_enabled=auth_on(request))
     yield c
     c.close_thread_clients()  # the shared session client stays open
 
 
 @pytest.fixture
-def raw_api(request, theseus_endpoints):
-    c = raw_client(theseus_endpoints["lb"])
+def raw_api(request, theseus_endpoints, theseus_identity):
+    c = raw_client(theseus_endpoints["lb"], theseus_identity)
     yield c
     c.close()
 
 
 @pytest.fixture
-def replica(request, theseus_endpoints, theseus_validator, theseus_http):
+def replica(request, theseus_endpoints, theseus_validator, theseus_http, theseus_identity):
     reps = theseus_endpoints["replicas"]
+    made: list[ValidatingClient] = []
+    default = object()
 
-    def get(name: str) -> ValidatingClient:
+    def get(name: str, identity: Any = default) -> ValidatingClient:
+        """replica(name) uses the test's user; replica(name, identity=other.identity) another
+        user's; replica(name, identity=None) is anonymous."""
         if name not in reps:
             raise KeyError(f"unknown replica {name!r}; stack has {sorted(reps)}")
-        return ValidatingClient(reps[name], theseus_validator, theseus_http)
+        c = ValidatingClient(reps[name], theseus_validator, theseus_http,
+                             identity=theseus_identity if identity is default else identity,
+                             auth_lb=theseus_endpoints["lb"], auth_enabled=auth_on(request))
+        made.append(c)
+        return c
 
-    return get
+    yield get
+    for c in made:
+        c.close_thread_clients()
 
 
 @pytest.fixture
@@ -271,3 +299,21 @@ def db_readonly(request, theseus_endpoints):
     d = DbReadonly(theseus_endpoints)
     yield d
     d.close()
+
+
+@pytest.fixture
+def find_plaintext(request, theseus_endpoints):
+    """find_plaintext(needle) -> list of places the exact string was found: every row of every
+    Postgres table (``postgres:<schema>.<table>``), every document of every Mongo collection
+    (``mongo:<collection>``) and the full logs of every replica (``logs:<replica>``). Read-only.
+    Use a needle unique to the test (a fresh password)."""
+    from theseus.grader.plaintext import search_everywhere
+
+    db = DbReadonly(theseus_endpoints)
+    adapter = load_adapter(_state(request).env_adapter)
+
+    def find(needle: str) -> list[str]:
+        return search_everywhere(needle, db, adapter, theseus_endpoints)
+
+    yield find
+    db.close()

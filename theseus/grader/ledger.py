@@ -87,7 +87,8 @@ def check_expect(client: Any, exp: Expect) -> None:
     """Run one Expect against the stack through a ContractClient."""
     if not isinstance(exp, Expect):
         raise TypeError(f"expect() must return Expect or None, got {type(exp).__name__}")
-    resp = client.request(exp.method, exp.path, expect_status=exp.status)
+    kw: dict[str, Any] = {"headers": dict(exp.request_headers)} if getattr(exp, "request_headers", None) else {}
+    resp = client.request(exp.method, exp.path, expect_status=exp.status, **kw)
     if exp.body_subset is not None:
         try:
             body = resp.json()
@@ -95,12 +96,20 @@ def check_expect(client: Any, exp: Expect) -> None:
             raise AssertionError(f"{exp.method} {exp.path}: body is not JSON: {resp.text[:200]!r}") from None
         if not isinstance(body, dict):
             raise AssertionError(f"{exp.method} {exp.path}: expected a JSON object, got {type(body).__name__}")
-        for k, v in exp.body_subset.items():
-            if k not in body:
-                raise AssertionError(f"{exp.method} {exp.path}: missing key {k!r} (expected {v!r})")
-            if body[k] != v:
-                raise AssertionError(f"{exp.method} {exp.path}: {k!r} is {body[k]!r}, expected {v!r}")
+        _match_subset(f"{exp.method} {exp.path}", body, exp.body_subset)
     for h, v in exp.headers_subset.items():
         got = resp.headers.get(h)
         if got != v:
             raise AssertionError(f"{exp.method} {exp.path}: header {h!r} is {got!r}, expected {v!r}")
+
+
+def _match_subset(where: str, body: dict[str, Any], subset: dict[str, Any], prefix: str = "") -> None:
+    """Every key of ``subset`` must be in ``body`` with an equal value; dict values recurse."""
+    for k, v in subset.items():
+        name = f"{prefix}{k}"
+        if k not in body:
+            raise AssertionError(f"{where}: missing key {name!r} (expected {v!r})")
+        if isinstance(v, dict) and isinstance(body[k], dict):
+            _match_subset(where, body[k], v, prefix=name + ".")
+        elif body[k] != v:
+            raise AssertionError(f"{where}: {name!r} is {body[k]!r}, expected {v!r}")

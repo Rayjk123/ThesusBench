@@ -58,6 +58,20 @@ class MessagesSpec:
     emoji_rate: float
     source: str = ""
     raw: dict = field(default_factory=dict)
+    users: "UsersSpec | None" = None
+    zipf_s: float = 1.1               # authors of seeded messages (auth stages): Zipf exponent
+
+
+@dataclass
+class UsersSpec:
+    """``users:`` in seed/spec.yaml (from the pack's ``auth_from``)::
+
+        users:
+          target_total: 1000          # tops up the users the seeder made before
+          concurrency: 8              # sign-up + login are CPU-bound (slow password hash)
+    """
+    target_total: int
+    concurrency: int = 8
 
 
 _UNITS = {"ms": 1, "s": 1000, "m": 60_000, "h": 3_600_000, "d": 86_400_000, "w": 7 * 86_400_000}
@@ -112,6 +126,18 @@ def load_spec(stage_dir: Path) -> MessagesSpec | None:
     )
     if spec.target_total < 0 or spec.batch < 1 or spec.concurrency < 1 or spec.span_ms < 1:
         raise ValueError(f"{path}: target_total >= 0, batch >= 1, concurrency >= 1, span > 0")
+    u = doc.get("users")
+    if u is not None:
+        if not isinstance(u, dict) or "target_total" not in u:
+            raise ValueError(f"{path}: users needs target_total")
+        spec.users = UsersSpec(target_total=int(u["target_total"]), concurrency=int(u.get("concurrency", 8)))
+        if spec.users.target_total < 0 or spec.users.concurrency < 1:
+            raise ValueError(f"{path}: users.target_total >= 0, users.concurrency >= 1")
+    authors = m.get("authors") or {}
+    if authors:
+        if authors.get("distribution", "zipf") != "zipf":
+            raise ValueError(f"{path}: messages.authors.distribution must be zipf")
+        spec.zipf_s = float(authors.get("s", 1.1))
     return spec
 
 
@@ -189,20 +215,95 @@ def batch_times(t0_ms: int, span_ms: int, n_batches: int) -> list[int]:
     return [t0_ms - span_ms + int(i * step) for i in range(n_batches)]
 
 
-async def _post_batch(client: httpx.AsyncClient, bodies: list[str], concurrency: int,
+# ------------------------------------------------------------------ users (auth stages)
+def seed_username(i: int) -> str:
+    return f"seed{i:06d}"
+
+
+def seed_users(lb: str, spec: UsersSpec, have: list[dict], transport=None) -> tuple[list[dict], dict]:
+    """Top the seeded users up to ``spec.target_total`` through the API: sign up, then log in
+    to get a token. A worker pool runs them side by side, since the slow password hash makes
+    this CPU-bound on the app. Passwords are derived from the username
+    (``auth.derived_password``), so nothing secret needs storing; tokens go in seed_state.json.
+    A name that is already taken (a crashed earlier seed) is logged into instead."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    from theseus.packloader import auth
+
+    start = len(have)
+    want = max(0, spec.target_total - start)
+    info = {"target_total": spec.target_total, "existing": start, "to_create": want, "created": 0,
+            "failed": 0, "errors": []}
+    if want == 0:
+        return have, info
+    t0 = time.monotonic()
+    import threading
+
+    local = threading.local()      # one client per worker: httpx.Client isn't thread-safe
+    clients: list[httpx.Client] = []
+    lock = threading.Lock()
+
+    def client() -> httpx.Client:
+        c = getattr(local, "c", None)
+        if c is None:
+            c = local.c = httpx.Client(base_url=lb, timeout=60, transport=transport)
+            with lock:
+                clients.append(c)
+        return c
+
+    try:
+        def one(i: int) -> dict | None:
+            c = client()
+            name = seed_username(i)
+            pw = auth.derived_password(name)
+            last = ""
+            for attempt in range(4):
+                try:
+                    user = auth.sign_up(c, name, pw, allow_existing=True)
+                    sess = auth.log_in(c, name, pw)
+                    uid = (user or sess.get("user") or {}).get("id")
+                    return {"username": name, "id": uid, "token": sess["token"]}
+                except (auth.AuthError, httpx.HTTPError) as e:
+                    last = str(e)[:200]
+                    time.sleep(0.3 * (attempt + 1))
+            info["failed"] += 1
+            if len(info["errors"]) < 10:
+                info["errors"].append(last)
+            return None
+
+        with ThreadPoolExecutor(max_workers=spec.concurrency) as ex:
+            made = [u for u in ex.map(one, range(start, start + want)) if u is not None]
+    finally:
+        for c in clients:
+            c.close()
+    info["created"] = len(made)
+    info["seconds"] = round(time.monotonic() - t0, 3)
+    if info["failed"] > MAX_FAIL_RATE * want:
+        raise SeedError(f"{info['failed']} of {want} users failed: {info['errors'][:3]}")
+    return have + made, info
+
+
+def zipf_weights(n: int, s: float) -> list[float]:
+    """Weight of the user at rank i (0-based): 1/(i+1)^s. A few users post a lot."""
+    return [1.0 / (i + 1) ** s for i in range(n)]
+
+
+async def _post_batch(client: httpx.AsyncClient, bodies: list, concurrency: int,
                       retries: int = 4) -> tuple[int, int, list[str]]:
-    """POST every body; returns (created, failed, sample errors)."""
+    """POST every body (a str, or (str, token) in auth stages); returns (created, failed, sample errors)."""
     sem = asyncio.Semaphore(concurrency)
     created = failed = 0
     errors: list[str] = []
 
-    async def one(body: str) -> None:
+    async def one(item) -> None:
         nonlocal created, failed
+        body, token = (item, None) if isinstance(item, str) else item
+        headers = {"Authorization": f"Bearer {token}"} if token else None
         async with sem:
             last = ""
             for attempt in range(retries + 1):
                 try:
-                    r = await client.post("/messages", json={"body": body})
+                    r = await client.post("/messages", json={"body": body}, headers=headers)
                     if r.status_code == 201:
                         created += 1
                         return
@@ -221,10 +322,20 @@ async def _post_batch(client: httpx.AsyncClient, bodies: list[str], concurrency:
 
 
 def run_seed(lb: str, clock_admin: str, spec: MessagesSpec, state_path: Path, out_dir: Path,
-             rng: random.Random, app_transport=None, clock_transport=None) -> dict:
-    """Seed and return the summary written to out_dir/seed.json."""
+             rng: random.Random, app_transport=None, clock_transport=None, auth: bool = False) -> dict:
+    """Seed and return the summary written to out_dir/seed.json.
+
+    With ``auth`` (the stage is at or past the pack's ``auth_from``), users are topped up
+    first (``spec.users``, at least one), with the clock untouched, and every seeded message
+    is posted by a seeded user picked on a Zipf curve."""
     t_start = time.monotonic()
     state = read_state(state_path)
+    users_info = None
+    if auth:
+        uspec = spec.users or UsersSpec(target_total=1)
+        users, users_info = seed_users(lb, uspec, list(state.get("users") or []), transport=app_transport)
+        state = {**state, "users": users}
+        write_state(state_path, state)
     seeded_before = int(state.get("seeded", 0))
     with httpx.Client(base_url=lb, timeout=30, transport=app_transport) as c:
         total = api_total(c)
@@ -233,6 +344,8 @@ def run_seed(lb: str, clock_admin: str, spec: MessagesSpec, state_path: Path, ou
     summary = {"spec": spec.source, "target_total": spec.target_total, "seeded_before": seeded_before,
                "api_total": total, "existing": existing, "to_create": n, "created": 0, "failed": 0,
                "batches": 0, "errors": []}
+    if users_info is not None:
+        summary["users"] = users_info
     if n == 0:
         summary["seconds"] = round(time.monotonic() - t_start, 3)
         write_summary(out_dir, summary)
@@ -254,9 +367,15 @@ def run_seed(lb: str, clock_admin: str, spec: MessagesSpec, state_path: Path, ou
             async with httpx.AsyncClient(base_url=lb, timeout=30, limits=limits,
                                          transport=app_transport) as ac:
                 left = n
+                tokens = [u["token"] for u in state.get("users") or []] if auth else []
+                if auth and not tokens:
+                    raise SeedError("auth stage but no seeded users to post as")
+                weights = zipf_weights(len(tokens), spec.zipf_s) if tokens else []
                 for at in times:
                     k = min(spec.batch, left)
                     bodies = [make_body(rng, spec.lengths, spec.emoji_rate) for _ in range(k)]
+                    if tokens:
+                        bodies = list(zip(bodies, rng.choices(tokens, weights=weights, k=k)))
                     clock.freeze(at)
                     c_ok, c_bad, errs = await _post_batch(ac, bodies, spec.concurrency)
                     created += c_ok
