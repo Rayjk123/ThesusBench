@@ -109,8 +109,9 @@ components:
           properties:
             code:
               type: string
-              enum: [invalid_json, validation_failed, unknown_field, not_found,
-                     method_not_allowed, payload_too_large, unsupported_media_type, internal]
+              anyOf:
+                - enum: [invalid_json, validation_failed, unknown_field, not_found,
+                         method_not_allowed, payload_too_large, unsupported_media_type, internal]
             message: { type: string }
             details:
               type: array

@@ -44,7 +44,9 @@ def test_samplepack_is_sound(pack):
 
 def test_twitter_pack_yaml_loads():
     p = load_pack(ROOT / "packs" / "twitter")
-    assert [s.slug for s in p.stages] == ["crud", "list", "offset-paging"]
+    assert [s.slug for s in p.stages] == ["crud", "list", "offset-paging", "users-auth"]
+    assert p.auth_from == 4 and not p.auth_on(3) and p.auth_on(4) and p.auth_on(7)
+    assert p.validate() == []
 
 
 @pytest.mark.parametrize("n", [1, 2, 3, 4])

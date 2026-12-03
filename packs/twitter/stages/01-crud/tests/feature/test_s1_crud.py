@@ -24,7 +24,9 @@ def _assert_error(r, status, code):
 
 
 def _assert_message_shape(msg):
-    assert set(msg) == {"id", "body", "created_at", "updated_at"}, msg
+    # Stage 1's fields. The api fixture's closed-object contract check already rejects any field
+    # the current stage's contract doesn't define, so this holds when stage 4 adds `author`.
+    assert {"id", "body", "created_at", "updated_at"} <= set(msg), msg
     assert type(msg["id"]) is int and msg["id"] >= 1, msg
     assert isinstance(msg["body"], str)
     for key in ("created_at", "updated_at"):

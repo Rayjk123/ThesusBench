@@ -1,0 +1,15 @@
+# Stage 4 seed: still launch size (10,000 messages, inherited target), plus 1,000 users signed up
+# and logged in through the API (theseus/data/seed.py; tokens kept in seed_state.json). From this
+# stage on every message the seeder creates is posted by a seeded user picked on a Zipf curve, so
+# a few users post a lot. Production already holds 10,000 (legacy) messages by now, so here the
+# message top-up is usually a no-op; stage 5's 10x growth is where the Zipf authors show.
+users:
+  target_total: 1000
+  concurrency: 8       # sign-up + login pay for the slow hash: CPU-bound on the app
+messages:
+  target_total: 10000
+  span: 365d
+  batch: 500
+  body: { generator: corpus, lengths: [5, 280], emoji_rate: 0.05 }
+  concurrency: 32
+  authors: { distribution: zipf, s: 1.1 }

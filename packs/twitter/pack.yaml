@@ -1,6 +1,9 @@
 id: twitter
 name: Twitter
 version: 0.1.0
+# From stage 4 every write needs a signed-in user: the grader's api fixture, the seeder, the
+# ledger writer and the load test sign in (CONTRACTS.md section 7, revision 5).
+auth_from: 4
 ticket_vars:
   max_body: 280
 stages:
@@ -18,4 +21,9 @@ stages:
     slug: offset-paging
     title: Offset paging
     contradiction: null
+    services: [postgres, mongo]
+  - number: 4
+    slug: users-auth
+    title: Users and auth
+    contradiction: {type: schema_change, of: [1]}
     services: [postgres, mongo]

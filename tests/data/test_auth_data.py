@@ -99,3 +99,9 @@ def test_seed_users_logs_in_when_name_exists(tmp_path):
                                transport=fs.app_transport())
     assert [u["username"] for u in users] == [S.seed_username(i) for i in range(3)] and info["failed"] == 0
 
+
+def test_twitter_stage4_seed_spec():
+    p = Path(__file__).resolve().parents[2] / "packs" / "twitter" / "stages" / "04-users-auth"
+    spec = S.load_spec(p)
+    assert spec.target_total == 10_000 and spec.users.target_total == 1000
+    assert auth.stage_auth_on(p)

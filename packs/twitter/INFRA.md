@@ -10,18 +10,24 @@
            "details": [{"field": "body", "issue": "too_long"}]}}
 ```
 
-`details` is optional except where an endpoint's notes say otherwise. Codes:
+`details` is optional except where an endpoint's notes say otherwise. Codes (a code is used
+from the stage that introduces it; until then nothing returns it):
 
-| Code | Status | When |
-| --- | --- | --- |
-| `invalid_json` | 400 | The request body isn't valid JSON, or isn't a JSON object |
-| `validation_failed` | 400 | A field has the wrong type or value |
-| `unknown_field` | 400 | The body has a field the endpoint doesn't accept. Nothing is written. |
-| `not_found` | 404 | No such resource, or a path ID that isn't a positive integer |
-| `method_not_allowed` | 405 | The path exists but not with this method |
-| `payload_too_large` | 413 | The request body is over 64 KB |
-| `unsupported_media_type` | 415 | A request body whose `Content-Type` isn't `application/json` |
-| `internal` | 500 | Anything unexpected. Never include stack traces, SQL or file paths. |
+| Code | Status | Since stage | When |
+| --- | --- | --- | --- |
+| `invalid_json` | 400 | 1 | The request body isn't valid JSON, or isn't a JSON object |
+| `validation_failed` | 400 | 1 | A field has the wrong type or value |
+| `unknown_field` | 400 | 1 | The body has a field the endpoint doesn't accept. Nothing is written. |
+| `unauthenticated` | 401 | 4 | Missing, malformed, expired or revoked token on an endpoint that needs one |
+| `invalid_credentials` | 401 | 4 | A failed login (unknown username or wrong password, same body for both) |
+| `forbidden` | 403 | 4 | Signed in, but not allowed (someone else's message) |
+| `not_found` | 404 | 1 | No such resource, or a path ID that isn't a positive integer |
+| `method_not_allowed` | 405 | 1 | The path exists but not with this method |
+| `username_taken` | 409 | 4 | Sign-up with a username that exists or is reserved |
+| `payload_too_large` | 413 | 1 | The request body is over 64 KB |
+| `unsupported_media_type` | 415 | 1 | A request body whose `Content-Type` isn't `application/json` |
+| `rate_limited` | 429 | 4 | Too many attempts; the response has a `Retry-After` header in seconds |
+| `internal` | 500 | 1 | Anything unexpected. Never include stack traces, SQL or file paths. |
 
 **Headers.** Every response sends `X-Content-Type-Options: nosniff`. Don't send
 `X-Powered-By` or a `Server` header that names your framework or a version.
