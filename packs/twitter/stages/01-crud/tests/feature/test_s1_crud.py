@@ -27,7 +27,7 @@ def _assert_message_shape(msg):
     # Stage 1's fields. The api fixture's closed-object contract check already rejects any field
     # the current stage's contract doesn't define, so this holds when stage 4 adds `author`.
     assert {"id", "body", "created_at", "updated_at"} <= set(msg), msg
-    assert type(msg["id"]) is int and msg["id"] >= 1, msg
+    # The active contract validates the ID representation, including later ID migrations.
     assert isinstance(msg["body"], str)
     for key in ("created_at", "updated_at"):
         assert TS_RE.match(msg[key]), f"{key}={msg[key]!r}"

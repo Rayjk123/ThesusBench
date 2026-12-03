@@ -1,0 +1,7 @@
+--- a/app.py
++++ b/app.py
+@@ -1136,3 +1136,3 @@
+         if tag:
+-            params["tag"] = tag
++            params["tag"] = tag + "x"
+         next_url = "/search?" + urlencode(params)

@@ -1,0 +1,9 @@
+# Stage 10: Replies and threads
+
+Give each message a thread of direct replies. Replies are messages and can have replies of their own.
+
+- Signed-in `POST /messages/{id}/replies` takes the same body as `POST /messages`. It returns 201 with the reply and its `Location` at `/messages/{reply_id}`.
+- A reply carries `parent_id`. Root messages omit this field. Replies appear in the same feeds and lists as other messages, subject to the same rules.
+- Public `GET /messages/{id}/replies` lists only direct replies in the standard cursor envelope, newest first with ties broken by ID descending. A cursor belongs to one parent's list.
+- A nonexistent parent returns 404. Deleting a parent at this stage makes its direct replies root messages. Existing reply bodies and authors survive.
+- Edits and deletes on replies use the original message endpoints and the existing ownership rules.

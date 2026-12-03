@@ -42,3 +42,58 @@ stages:
     title: Home feed
     contradiction: {type: reversal, of: [2, 3, 5]}
     services: [postgres, mongo]
+  - number: 8
+    slug: likes
+    title: Likes
+    contradiction: null
+    services: [postgres, mongo]
+  - number: 9
+    slug: bookmarks
+    title: Bookmarks
+    contradiction: {type: reversal, of: [8]}
+    services: [postgres, mongo]
+  - number: 10
+    slug: replies
+    title: Replies and threads
+    contradiction: null
+    services: [postgres, mongo]
+  - number: 11
+    slug: soft-delete
+    title: Soft delete
+    contradiction: {type: reversal, of: [1, 10]}
+    services: [postgres, mongo]
+  - number: 12
+    slug: edit-history
+    title: Edit window and history
+    contradiction: {type: narrowing, of: [1]}
+    services: [postgres, mongo]
+  - number: 13
+    slug: search
+    title: Hashtags and search
+    contradiction: null
+    services: [postgres, mongo]
+  - number: 14
+    slug: ulid
+    title: ULID message identities
+    contradiction: {type: identity_change, of: [1]}
+    services: [postgres, mongo]
+  - number: 15
+    slug: private-likes
+    title: Likes with private counts
+    contradiction: {type: revert_with_twist, of: [9]}
+    services: [postgres, mongo]
+  - number: 16
+    slug: blocks
+    title: Blocks and message visibility
+    contradiction: {type: implicit_conflict, of: [6, 7, 10, 13, 15]}
+    services: [postgres, mongo]
+  - number: 17
+    slug: ranked-feed
+    title: Ranked feed with chronological toggle
+    contradiction: {type: reversal, of: [2, 7]}
+    services: [postgres, mongo]
+  - number: 18
+    slug: celebrity-feed
+    title: Celebrity feed fan-out
+    contradiction: {type: infrastructure_move, of: [7, 17]}
+    services: [postgres, mongo]

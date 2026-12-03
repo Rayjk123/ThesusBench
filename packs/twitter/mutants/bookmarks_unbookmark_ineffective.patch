@@ -1,0 +1,7 @@
+--- a/app.py
++++ b/app.py
+@@ -950,3 +950,3 @@
+         if saved_at is None:
+-            conn.execute("DELETE FROM bookmarks WHERE user_id = %s AND message_id = %s", (uid, mid))
++            conn.execute("DELETE FROM bookmarks WHERE user_id = %s AND message_id = %s AND FALSE", (uid, mid))
+         else:

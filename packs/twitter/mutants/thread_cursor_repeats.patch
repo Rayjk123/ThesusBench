@@ -1,0 +1,7 @@
+--- a/app.py
++++ b/app.py
+@@ -1006,3 +1006,3 @@
+ def db_replies(mid: int, after: tuple[datetime, int] | None, limit: int):
+-    boundary = " AND (m.created_at, m.id) < (%s, %s)" if after is not None else ""
++    boundary = " AND %s::timestamptz IS NOT NULL AND %s::bigint IS NOT NULL" if after is not None else ""
+     with pool.connection() as conn, conn.transaction():

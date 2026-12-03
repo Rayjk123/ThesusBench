@@ -1,0 +1,7 @@
+--- a/app.py
++++ b/app.py
+@@ -935,3 +935,3 @@
+ def likes_gone() -> ApiError:
+-    return ApiError(410, "gone", "Likes have been retired.")
++    return ApiError(404, "not_found", "Likes have been retired.")
+ 

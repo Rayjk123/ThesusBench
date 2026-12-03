@@ -1,0 +1,7 @@
+--- a/app.py
++++ b/app.py
+@@ -336,3 +336,3 @@
+     mid, body, created_at, updated_at, author_id, author_name, parent_id, deleted_at, public_id, public_parent_id = row
+-    message = {"id": public_id, "body": body, "created_at": fmt_ts(created_at), "updated_at": fmt_ts(updated_at),
++    message = {"id": mid, "body": body, "created_at": fmt_ts(created_at), "updated_at": fmt_ts(updated_at),
+                "author": {"id": author_id, "username": author_name}}

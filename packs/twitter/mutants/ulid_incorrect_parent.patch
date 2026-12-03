@@ -1,0 +1,7 @@
+--- a/app.py
++++ b/app.py
+@@ -339,3 +339,3 @@
+     if parent_id is not None:
+-        message["parent_id"] = public_parent_id
++        message["parent_id"] = public_id
+     if deleted_at is not None:

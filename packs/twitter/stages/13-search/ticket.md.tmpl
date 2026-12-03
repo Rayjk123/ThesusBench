@@ -1,0 +1,9 @@
+# Stage 13: Hashtags and search
+
+Add public search for live messages and replies.
+
+- `GET /search?q=word` finds messages containing all supplied text terms, case-insensitively. Match words, with no stemming or prefix matching. Trim surrounding whitespace and limit `q` to 120 characters.
+- `GET /search?tag=example` finds messages containing the exact hashtag `#example`, case-insensitively. A tag contains 1–50 ASCII letters, digits or underscores. In a body, the hash must start the body or follow a character other than an ASCII letter, digit or underscore.
+- A request can combine text and tag filters; it must supply at least one nonblank filter. Invalid input returns 400 `validation_failed`.
+- Return the standard cursor envelope in newest-first message order, breaking ties by descending message ID. A cursor belongs to the normalized filters that issued it, and next links preserve those filters.
+- Existing messages are searchable after rollout. A post, edit or delete affects search on the next request to either replica. Deleted messages never appear.

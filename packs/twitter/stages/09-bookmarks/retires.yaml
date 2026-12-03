@@ -1,0 +1,4 @@
+retires:
+  - 08.feature.*
+  - 08.security.*
+reason: Stage 9 retires likes and returns 410 at every likes endpoint.

@@ -1,0 +1,7 @@
+--- a/app.py
++++ b/app.py
+@@ -678,3 +678,3 @@
+             return None
+-        if now - original[0] > EDIT_WINDOW:
++        if now - original[0] >= EDIT_WINDOW:
+             raise ApiError(409, "edit_window_closed", "Messages can be edited for five minutes after creation.")

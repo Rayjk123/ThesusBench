@@ -1,0 +1,7 @@
+--- a/app.py
++++ b/app.py
+@@ -1139,3 +1139,3 @@
+                     WHERE m.author_id = authors.id AND m.deleted_at IS NULL
+-                      AND (NOT m.fanout_done OR m.id <= authors.ceiling) {boundary}
++                      AND FALSE {boundary}
+                     ORDER BY m.created_at DESC, m.id DESC LIMIT %s

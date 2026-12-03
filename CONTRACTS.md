@@ -437,3 +437,18 @@ stay anonymous. New op `login` (POST /sessions for one of those users, expects 2
 `thresholds.p95_by_name: {login: 500}` adds one check per request name (`p95_ms[login]`), on top
 of `p95_ms` over `p95_of`. The ticket's Traffic section names both targets and the user count.
 
+
+### Switching a schema or response across releases
+
+Use `x-theseus-schema-variants` on an existing schema or response to supply its replacement
+for a later range. Each entry is a complete replacement mapping with its own
+`x-theseus-since` and optional `x-theseus-until`. At most one entry can apply at a stage.
+Where no entry applies, the original mapping follows its ordinary stage bounds. This keeps
+earlier API slices intact when a value changes type or a response returns after retirement.
+
+### Ledger checks across permanent redirects
+
+Set `Expect.redirect_status` to verify a redirect at the recorded URL and then check the
+destination. The harness follows one same-origin relative location. A body subset may contain
+a `RedirectTail(path, pattern)` in place of an old identifier to derive the current identifier
+from a verified 301 redirect, without assuming the application's migration algorithm.

@@ -1,0 +1,7 @@
+--- a/app.py
++++ b/app.py
+@@ -595,3 +595,3 @@
+         else:
+-            conn.execute("DELETE FROM user_blocks WHERE blocker_id = %s AND blocked_id = %s", (actor, target))
++            conn.execute("DELETE FROM user_blocks WHERE blocker_id = %s AND blocked_id = %s AND FALSE", (actor, target))
+ 

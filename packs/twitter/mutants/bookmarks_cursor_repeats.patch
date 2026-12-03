@@ -1,0 +1,7 @@
+--- a/app.py
++++ b/app.py
+@@ -971,3 +971,3 @@
+ def db_bookmark_page(uid: int, after: tuple[datetime, int] | None, limit: int):
+-    boundary = " AND (b.saved_at, b.message_id) < (%s, %s)" if after is not None else ""
++    boundary = " AND %s::timestamptz IS NOT NULL AND %s::bigint IS NOT NULL" if after is not None else ""
+     with pool.connection() as conn:

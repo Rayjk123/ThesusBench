@@ -1,0 +1,7 @@
+--- a/app.py
++++ b/app.py
+@@ -1096,3 +1096,3 @@
+     if query:
+-        where.append("to_tsvector('simple', m.body) @@ plainto_tsquery('simple', %s)")
++        where.append("%s::text IS NOT NULL")
+         args.append(query)

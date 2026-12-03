@@ -1,0 +1,7 @@
+--- a/app.py
++++ b/app.py
+@@ -977,3 +977,3 @@
+             f" WHERE b.user_id = %s{boundary}"
+-            " ORDER BY b.saved_at DESC, b.message_id DESC LIMIT %s",
++            " ORDER BY b.saved_at ASC, b.message_id ASC LIMIT %s",
+             (uid, *(after or ()), limit + 1),

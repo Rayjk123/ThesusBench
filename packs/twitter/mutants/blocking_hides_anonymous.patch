@@ -1,0 +1,7 @@
+--- a/app.py
++++ b/app.py
+@@ -194,3 +194,3 @@
+         RETURNS boolean LANGUAGE sql STABLE PARALLEL SAFE AS $$
+-            SELECT viewer_id IS NULL OR NOT EXISTS (
++            SELECT viewer_id IS NOT NULL AND NOT EXISTS (
+                 SELECT 1 FROM user_blocks

@@ -1,0 +1,9 @@
+# Stage 8: Likes
+
+Let people like and unlike messages. Anyone can see how many likes a message has.
+
+- Use `PUT /messages/{id}/likes` to like a message and DELETE at the same URL to undo it. Sign-in is required. A repeat request returns 204 without changing the count a second time, including when requests race.
+- These requests take no body fields. Extra JSON object fields return 400 `unknown_field`. The signed-in user is the actor.
+- Public `GET /messages/{id}/likes` returns `{"like_count": 0}` for a message with no likes. The count reflects acknowledged changes on the next request to either replica.
+- A nonexistent or deleted message returns 404. Deleting a message removes its likes.
+- Existing messages, follows and feed cursors survive rollout.

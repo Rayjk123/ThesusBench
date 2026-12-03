@@ -1,0 +1,7 @@
+--- a/app.py
++++ b/app.py
+@@ -1049,3 +1049,3 @@
+         if liked:
+-            conn.execute("INSERT INTO message_likes VALUES (%s, %s) ON CONFLICT DO NOTHING", (mid, uid))
++            conn.execute("INSERT INTO message_likes VALUES (%s, %s)", (mid, uid))
+         else:

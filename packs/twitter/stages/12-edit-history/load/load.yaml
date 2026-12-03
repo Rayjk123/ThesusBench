@@ -1,0 +1,11 @@
+script: threads.js
+rate: 300
+duration: 120s
+warmup: 15s
+pool: 0
+mix: {feed: 35, post: 20, explore: 10, reply: 15, thread: 15, patch: 5}
+thresholds:
+  p95_ms: 100
+  p95_by_name: {feed: 100}
+  error_rate: 0.001
+lost_writes: check

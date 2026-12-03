@@ -1,0 +1,8 @@
+# Stage 17: Ranked feed
+
+Show standalone posts ahead of replies in the home feed, with chronological ordering available as a toggle.
+
+- `GET /feed` defaults to ranked ordering. Rank standalone posts first, then replies. Within each group, use newest-first time and descending message ID.
+- `GET /feed?order=chronological` keeps the previous ordering. `order=ranked` explicitly selects the default. Other values return 400 `validation_failed`.
+- Sources and visibility stay the same, including current follows and blocks. Pagination keeps the selected order and does not repeat items. A cursor belongs to its ordering and viewer. Old feed cursors resume chronologically when the request omits the toggle.
+- Explore, search, replies and user message lists retain their existing order.

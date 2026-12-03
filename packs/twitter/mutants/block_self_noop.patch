@@ -1,0 +1,8 @@
+--- a/app.py
++++ b/app.py
+@@ -589,4 +589,3 @@
+     if actor == target:
+-        raise ApiError(400, "validation_failed", "you cannot block yourself",
+-                       [{"field": "username", "issue": "invalid"}])
++        return
+     with pool.connection() as conn:

@@ -1,0 +1,7 @@
+--- a/app.py
++++ b/app.py
+@@ -1120,3 +1120,3 @@
+     next_cursor = encode_cursor(scope, rows[limit - 1][2], rows[limit - 1][0]) if len(rows) > limit else None
+-    link = f"/feed?order={order}&limit={limit}&cursor={next_cursor}" if next_cursor else None
++    link = f"/feed?limit={limit}&cursor={next_cursor}" if next_cursor else None
+     return json_response({"items": [to_message(row) for row in rows[:limit]], "next_cursor": next_cursor,

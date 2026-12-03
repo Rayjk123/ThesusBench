@@ -1,0 +1,7 @@
+--- a/app.py
++++ b/app.py
+@@ -1109,3 +1109,3 @@
+             order = "ranked"
+-    if order == "chronological":
++    if False:
+         after = decode_cursor(raw, chrono_scope) if raw is not None and after is None else after

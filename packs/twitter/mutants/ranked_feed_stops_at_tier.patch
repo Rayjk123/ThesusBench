@@ -1,0 +1,7 @@
+--- a/app.py
++++ b/app.py
+@@ -1088,3 +1088,3 @@
+         return roots
+-    replies = await run_in_threadpool(db_feed, uid, None, limit - len(roots), "reply")
++    replies = []
+     return roots + replies

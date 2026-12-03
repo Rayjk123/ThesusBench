@@ -1,0 +1,7 @@
+--- a/app.py
++++ b/app.py
+@@ -941,3 +941,3 @@
+         else:
+-            return conn.execute("SELECT count(*) FROM likes WHERE message_id = %s", (mid,)).fetchone()[0]
++            return conn.execute("SELECT count(*) + 1 FROM likes WHERE message_id = %s", (mid,)).fetchone()[0]
+ 

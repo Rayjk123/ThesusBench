@@ -1,0 +1,67 @@
+import http from 'k6/http';
+import crypto from 'k6/crypto';
+import { options as opts, iterate, ops } from '/lib/theseus.js';
+
+export const options = opts();
+const base = __ENV.TARGET || 'http://lb:8080';
+const random = n => Math.floor(Math.random() * n);
+
+export function setup() {
+  const users = [];
+  for (let i = 0; i < 100; i++) {
+    const index = i < 5 ? i : Math.floor(i * 3000 / 100);
+    const username = 'seed' + String(index).padStart(6, '0');
+    const password = 'pw-' + crypto.sha256('theseus-seed:' + username, 'hex').slice(0, 24);
+    const res = http.post(base + '/sessions', JSON.stringify({username, password}), {
+      headers: {'Content-Type': 'application/json'}, tags: {name: 'seed_login'},
+    });
+    if (res.status !== 201) throw new Error('could not sign in seeded user ' + username + ': ' + res.status);
+    users.push({u: username, t: res.json('token')});
+  }
+  const sample = http.get(base + '/explore?limit=100');
+  if (sample.status !== 200) throw new Error('could not find messages for reaction traffic');
+  const ids = sample.json('items').map(message => message.id);
+  if (!ids.length) throw new Error('no messages for reaction traffic');
+  console.log(JSON.stringify({ev: "start", t: Date.now()}));
+  return {users, ids};
+}
+
+function read(name, path, user) {
+  const t = Date.now();
+  const headers = user ? {Authorization: 'Bearer ' + user.t} : {};
+  const res = http.get(base + path, {headers, tags: {name}});
+  console.log(JSON.stringify({t, n: name, s: res.status, d: res.timings.duration, ok: Number(res.status === 200)}));
+}
+
+function change(name, method, data) {
+  const id = data.ids[random(data.ids.length)];
+  const user = data.users[random(data.users.length)];
+  const t = Date.now();
+  const res = http.request(method, base + '/messages/' + id + '/bookmark', null, {
+    headers: {Authorization: 'Bearer ' + user.t}, tags: {name},
+  });
+  console.log(JSON.stringify({t, n: name, s: res.status, d: res.timings.duration,
+    ok: Number(res.status === 204)}));
+}
+
+const custom = {
+  bookmark: data => change('bookmark', 'PUT', data),
+  unbookmark: data => change('unbookmark', 'DELETE', data),
+  bookmarks: data => read('bookmarks', '/bookmarks', data.users[random(data.users.length)]),
+
+  feed(data) {
+    const index = Math.random() < 0.2 ? random(5) : random(data.users.length);
+    read('feed', '/feed', data.users[index]);
+  },
+  post(data) {
+    if (Math.random() < 0.2) ops.post({users: [data.users[0]]});
+    else ops.post(data);
+  },
+  explore() {
+    read('explore', '/explore');
+  },
+};
+
+export default function (data) {
+  iterate(data, custom);
+}

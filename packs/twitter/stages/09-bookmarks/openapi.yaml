@@ -1,0 +1,1049 @@
+openapi: 3.1.0
+info:
+  title: Twitter pack API
+  version: '9'
+servers:
+- url: http://lb:8080
+paths:
+  /healthz:
+    x-theseus-since: 1
+    get:
+      responses:
+        '200':
+          description: Replica is ready
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - status
+                properties:
+                  status:
+                    const: ok
+  /messages:
+    x-theseus-since: 1
+    post:
+      operationId: createMessage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MessageWrite'
+      responses:
+        '201':
+          description: Created
+          headers:
+            Location:
+              schema:
+                type: string
+                example: /messages/1042
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Message'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          x-theseus-since: 4
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '413':
+          $ref: '#/components/responses/Error'
+        '415':
+          $ref: '#/components/responses/Error'
+    get:
+      operationId: listMessages
+      x-theseus-since: 2
+      parameters:
+      - name: limit
+        in: query
+        x-theseus-since: 2
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 50
+        x-theseus-until: 6
+      - name: offset
+        in: query
+        x-theseus-since: 3
+        x-theseus-until: 4
+        schema:
+          type: integer
+          minimum: 0
+          maximum: 10000
+          default: 0
+      - name: cursor
+        in: query
+        description: '`next_cursor` from the previous page. Opaque: don''t parse or
+          build one. Omit it for the first page.'
+        schema:
+          type: string
+          maxLength: 512
+        x-theseus-since: 5
+        x-theseus-until: 6
+      responses:
+        '200':
+          description: Newest first
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessagePage'
+          x-theseus-until: 6
+        '400':
+          $ref: '#/components/responses/Error'
+        '410':
+          x-theseus-since: 7
+          description: The global message list moved to /explore
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /messages/{id}:
+    x-theseus-since: 1
+    parameters:
+    - name: id
+      in: path
+      required: true
+      schema:
+        type: string
+      description: Positive integer. Anything else returns 404.
+    get:
+      operationId: getMessage
+      responses:
+        '200':
+          description: Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Message'
+        '404':
+          $ref: '#/components/responses/Error'
+    patch:
+      operationId: updateMessage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MessageWrite'
+      responses:
+        '200':
+          description: Updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Message'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          x-theseus-since: 4
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          x-theseus-since: 4
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '413':
+          $ref: '#/components/responses/Error'
+        '415':
+          $ref: '#/components/responses/Error'
+    delete:
+      operationId: deleteMessage
+      responses:
+        '204':
+          description: Deleted permanently
+        '401':
+          x-theseus-since: 4
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          x-theseus-since: 4
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+  /users:
+    x-theseus-since: 4
+    post:
+      operationId: signUp
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Credentials'
+      responses:
+        '201':
+          description: Account created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '400':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '413':
+          $ref: '#/components/responses/Error'
+        '415':
+          $ref: '#/components/responses/Error'
+  /users/me:
+    x-theseus-since: 4
+    get:
+      operationId: getMe
+      description: 'Needs Authorization: Bearer <token>, the token from POST /sessions.'
+      responses:
+        '200':
+          description: The signed-in user
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '401':
+          $ref: '#/components/responses/Error'
+  /users/{username}:
+    x-theseus-since: 4
+    parameters:
+    - name: username
+      in: path
+      required: true
+      schema:
+        type: string
+    get:
+      operationId: getUser
+      responses:
+        '200':
+          description: Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '404':
+          $ref: '#/components/responses/Error'
+  /users/{username}/messages:
+    x-theseus-since: 5
+    parameters:
+    - name: username
+      in: path
+      required: true
+      schema:
+        type: string
+    get:
+      operationId: listUserMessages
+      description: One user's messages, newest first, in the same cursor envelope
+        and with the same rules as GET /messages. Public. An unknown username gets
+        404.
+      parameters:
+      - name: limit
+        in: query
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 50
+      - name: cursor
+        in: query
+        description: '`next_cursor` from the previous page. Opaque: don''t parse or
+          build one. Omit it for the first page.'
+        schema:
+          type: string
+          maxLength: 512
+      responses:
+        '200':
+          description: Newest first
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessagePage'
+        '400':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+  /sessions:
+    x-theseus-since: 4
+    post:
+      operationId: logIn
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Credentials'
+      responses:
+        '201':
+          description: Logged in
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Session'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Error'
+        '413':
+          $ref: '#/components/responses/Error'
+        '415':
+          $ref: '#/components/responses/Error'
+        '429':
+          description: Too many failed logins for this username
+          headers:
+            Retry-After:
+              required: true
+              description: Seconds until a login may succeed again
+              schema:
+                type: string
+                pattern: ^[0-9]+$
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /sessions/current:
+    x-theseus-since: 4
+    delete:
+      operationId: logOut
+      description: 'Needs Authorization: Bearer <token>, the token from POST /sessions.'
+      responses:
+        '204':
+          description: Logged out; the token stops working at once
+        '401':
+          $ref: '#/components/responses/Error'
+  /users/{username}/follow:
+    x-theseus-since: 6
+    parameters:
+    - name: username
+      in: path
+      required: true
+      schema:
+        type: string
+    put:
+      operationId: followUser
+      description: 'Requires Authorization: Bearer <token>. Returns 204 when already
+        in the requested state.'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+      responses:
+        '204':
+          description: Follow state set
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '413':
+          $ref: '#/components/responses/Error'
+        '415':
+          $ref: '#/components/responses/Error'
+    delete:
+      operationId: unfollowUser
+      description: 'Requires Authorization: Bearer <token>. Returns 204 when already
+        in the requested state.'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+      responses:
+        '204':
+          description: Follow state set
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '413':
+          $ref: '#/components/responses/Error'
+        '415':
+          $ref: '#/components/responses/Error'
+  /users/{username}/followers:
+    x-theseus-since: 6
+    parameters:
+    - name: username
+      in: path
+      required: true
+      schema:
+        type: string
+    get:
+      operationId: listFollowers
+      parameters:
+      - name: limit
+        in: query
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 50
+      - name: cursor
+        in: query
+        description: '`next_cursor` from the previous page. Opaque: don''t parse or
+          build one. Omit it for the first page.'
+        schema:
+          type: string
+          maxLength: 512
+      responses:
+        '200':
+          description: Newest follows first
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FollowPage'
+        '400':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+  /users/{username}/following:
+    x-theseus-since: 6
+    parameters:
+    - name: username
+      in: path
+      required: true
+      schema:
+        type: string
+    get:
+      operationId: listFollowing
+      parameters:
+      - name: limit
+        in: query
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 50
+      - name: cursor
+        in: query
+        description: '`next_cursor` from the previous page. Opaque: don''t parse or
+          build one. Omit it for the first page.'
+        schema:
+          type: string
+          maxLength: 512
+      responses:
+        '200':
+          description: Newest follows first
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FollowPage'
+        '400':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+  /explore:
+    x-theseus-since: 7
+    get:
+      operationId: explore
+      parameters:
+      - name: limit
+        in: query
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 50
+      - name: cursor
+        in: query
+        description: '`next_cursor` from the previous page. Opaque: don''t parse or
+          build one. Omit it for the first page.'
+        schema:
+          type: string
+          maxLength: 512
+      responses:
+        '200':
+          description: Newest messages first
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessagePage'
+        '400':
+          $ref: '#/components/responses/Error'
+  /feed:
+    x-theseus-since: 7
+    get:
+      operationId: getFeed
+      parameters:
+      - name: limit
+        in: query
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 50
+      - name: cursor
+        in: query
+        description: '`next_cursor` from the previous page. Opaque: don''t parse or
+          build one. Omit it for the first page.'
+        schema:
+          type: string
+          maxLength: 512
+      responses:
+        '200':
+          description: Newest messages first
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessagePage'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Error'
+      description: "Requires Authorization: Bearer <token>. Only the signed-in user\u2019\
+        s feed."
+  /messages/{id}/likes:
+    x-theseus-since: 8
+    parameters:
+    - name: id
+      in: path
+      required: true
+      schema:
+        type: string
+      description: Positive integer. Anything else returns 404.
+    get:
+      operationId: getLikeCount
+      responses:
+        '404':
+          description: Message not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          x-theseus-until: 8
+        '200':
+          description: Public count
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LikeCount'
+          x-theseus-until: 8
+        '410':
+          description: Likes retired
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    put:
+      operationId: likeMessage
+      responses:
+        '404':
+          description: Message not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          x-theseus-until: 8
+        '204':
+          description: Saved state updated
+          x-theseus-until: 8
+        '400':
+          description: Invalid body
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          x-theseus-until: 8
+        '401':
+          description: Sign-in required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          x-theseus-until: 8
+        '413':
+          description: Body too large
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          x-theseus-until: 8
+        '415':
+          description: Unsupported content type
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          x-theseus-until: 8
+        '410':
+          description: Likes retired
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    delete:
+      operationId: unlikeMessage
+      responses:
+        '404':
+          description: Message not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          x-theseus-until: 8
+        '204':
+          description: Saved state updated
+          x-theseus-until: 8
+        '400':
+          description: Invalid body
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          x-theseus-until: 8
+        '401':
+          description: Sign-in required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          x-theseus-until: 8
+        '413':
+          description: Body too large
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          x-theseus-until: 8
+        '415':
+          description: Unsupported content type
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          x-theseus-until: 8
+        '410':
+          description: Likes retired
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /messages/{id}/bookmark:
+    x-theseus-since: 9
+    parameters:
+    - name: id
+      in: path
+      required: true
+      schema:
+        type: string
+      description: Positive integer. Anything else returns 404.
+    put:
+      operationId: saveBookmark
+      responses:
+        '404':
+          description: Message not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '204':
+          description: Saved state updated
+        '400':
+          description: Invalid body
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Sign-in required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '413':
+          description: Body too large
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '415':
+          description: Unsupported content type
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    delete:
+      operationId: removeBookmark
+      responses:
+        '404':
+          description: Message not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '204':
+          description: Saved state updated
+        '400':
+          description: Invalid body
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Sign-in required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '413':
+          description: Body too large
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '415':
+          description: Unsupported content type
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /bookmarks:
+    x-theseus-since: 9
+    get:
+      operationId: listBookmarks
+      parameters:
+      - name: limit
+        in: query
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 50
+      - name: cursor
+        in: query
+        description: '`next_cursor` from the previous page. Opaque: don''t parse or
+          build one. Omit it for the first page.'
+        schema:
+          type: string
+          maxLength: 512
+      description: 'Requires Authorization: Bearer <token>. Lists only the signed-in
+        user''s bookmarks.'
+      responses:
+        '200':
+          description: Most recently saved first
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessagePage'
+        '400':
+          description: Invalid paging parameters
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Sign-in required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+components:
+  schemas:
+    MessageWrite:
+      type: object
+      additionalProperties: false
+      required:
+      - body
+      properties:
+        body:
+          type: string
+          minLength: 1
+          maxLength: 280
+          description: 1-280 code points, not blank, no U+0000. Stored exactly as
+            sent.
+    Message:
+      type: object
+      additionalProperties: false
+      required:
+      - id
+      - body
+      - created_at
+      - updated_at
+      - author
+      properties:
+        id:
+          type: integer
+          minimum: 1
+        body:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+        author:
+          x-theseus-since: 4
+          type: object
+          additionalProperties: false
+          required:
+          - id
+          - username
+          properties:
+            id:
+              type: integer
+              minimum: 1
+            username:
+              type: string
+    Credentials:
+      x-theseus-since: 4
+      type: object
+      additionalProperties: false
+      required:
+      - username
+      - password
+      properties:
+        username:
+          type: string
+          pattern: ^[a-z0-9_]{3,20}$
+        password:
+          type: string
+          minLength: 8
+          maxLength: 128
+          description: 8-128 code points. Stored only as a slow, salted hash.
+    User:
+      x-theseus-since: 4
+      type: object
+      additionalProperties: false
+      required:
+      - id
+      - username
+      - created_at
+      properties:
+        id:
+          type: integer
+          minimum: 1
+        username:
+          type: string
+          pattern: ^[a-z0-9_]{3,20}$
+        created_at:
+          type: string
+          format: date-time
+        followers_count:
+          type: integer
+          minimum: 0
+          x-theseus-since: 6
+        following_count:
+          type: integer
+          minimum: 0
+          x-theseus-since: 6
+    Session:
+      x-theseus-since: 4
+      type: object
+      additionalProperties: false
+      required:
+      - token
+      - expires_at
+      - user
+      properties:
+        token:
+          type: string
+          description: Opaque. At least 128 bits of randomness.
+        expires_at:
+          type: string
+          format: date-time
+          description: 30 days of clock time after login
+        user:
+          $ref: '#/components/schemas/User'
+    MessagePage:
+      x-theseus-since: 2
+      type: object
+      required:
+      - items
+      - next_cursor
+      properties:
+        items:
+          type: array
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/Message'
+        next_cursor:
+          x-theseus-since: 5
+          type:
+          - string
+          - 'null'
+          maxLength: 512
+          pattern: ^[A-Za-z0-9_.~-]+$
+          description: Opaque. Pass it as `cursor` to get the next page; null on the
+            last page.
+        page:
+          x-theseus-since: 3
+          x-theseus-until: 4
+          type: object
+          required:
+          - limit
+          - offset
+          - total
+          properties:
+            limit:
+              type: integer
+            offset:
+              type: integer
+            total:
+              type: integer
+              minimum: 0
+        links:
+          x-theseus-since: 3
+          type: object
+          required:
+          - next
+          - prev
+          properties:
+            next:
+              type:
+              - string
+              - 'null'
+            prev:
+              x-theseus-until: 4
+              type:
+              - string
+              - 'null'
+    Error:
+      type: object
+      required:
+      - error
+      properties:
+        error:
+          type: object
+          required:
+          - code
+          - message
+          properties:
+            code:
+              type: string
+              anyOf:
+              - enum:
+                - invalid_json
+                - validation_failed
+                - unknown_field
+                - not_found
+                - method_not_allowed
+                - payload_too_large
+                - unsupported_media_type
+                - internal
+              - x-theseus-since: 4
+                enum:
+                - unauthenticated
+                - invalid_credentials
+                - forbidden
+                - username_taken
+                - rate_limited
+              - x-theseus-since: 5
+                enum:
+                - invalid_cursor
+                - offset_not_supported
+              - x-theseus-since: 7
+                enum:
+                - gone
+            message:
+              type: string
+            details:
+              type: array
+              items:
+                type: object
+                required:
+                - field
+                - issue
+                properties:
+                  field:
+                    type: string
+                  issue:
+                    type: string
+    Profile:
+      x-theseus-since: 6
+      type: object
+      additionalProperties: false
+      required:
+      - id
+      - username
+      - created_at
+      - followers_count
+      - following_count
+      properties:
+        id:
+          type: integer
+          minimum: 1
+        username:
+          type: string
+          pattern: ^[a-z0-9_]{3,20}$
+        created_at:
+          type: string
+          format: date-time
+        followers_count:
+          type: integer
+          minimum: 0
+        following_count:
+          type: integer
+          minimum: 0
+    FollowPage:
+      x-theseus-since: 6
+      type: object
+      required:
+      - items
+      - next_cursor
+      - links
+      properties:
+        items:
+          type: array
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/Profile'
+        next_cursor:
+          x-theseus-since: 5
+          type:
+          - string
+          - 'null'
+          maxLength: 512
+          pattern: ^[A-Za-z0-9_.~-]+$
+          description: Opaque. Pass it as `cursor` to get the next page; null on the
+            last page.
+        links:
+          x-theseus-since: 3
+          type: object
+          required:
+          - next
+          properties:
+            next:
+              type:
+              - string
+              - 'null'
+    LikeCount:
+      x-theseus-since: 8
+      x-theseus-until: 8
+      type: object
+      additionalProperties: false
+      required:
+      - like_count
+      properties:
+        like_count:
+          type: integer
+          minimum: 0
+  responses:
+    Error:
+      description: Error
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'

@@ -1,0 +1,7 @@
+--- a/app.py
++++ b/app.py
+@@ -290,3 +290,3 @@
+     if deleted_at is not None:
+-        message["body"] = "[deleted]"
++        message["body"] = "deleted"
+         message["deleted"] = True

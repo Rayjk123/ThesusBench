@@ -1,0 +1,8 @@
+# Stage 16: Block accounts
+
+Let people block other accounts. A block hides messages in both directions for signed-in viewers as soon as the write succeeds.
+
+- Signed-in `PUT /users/{username}/block` blocks the target. DELETE removes only the caller's block. Both are idempotent and return 204. Unknown accounts get 404, and blocking or unblocking yourself gets 400 `validation_failed`. Unexpected body fields get 400 `unknown_field`.
+- When either account blocks the other, each account's messages disappear for the other from feeds, Explore, per-user message lists, reply lists, bookmarks and search. Direct message and thread reads return 404 for a hidden message. Anonymous views stay public.
+- A hidden message cannot receive a reply, like or bookmark from the other account. Likes from blocked accounts do not count toward the author's private total while the block exists.
+- Preserve follow edges, likes and bookmarks. When the last block is removed, visibility and counts return immediately. A mutual block still applies until both sides remove their block.

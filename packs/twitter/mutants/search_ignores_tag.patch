@@ -1,0 +1,7 @@
+--- a/app.py
++++ b/app.py
+@@ -1099,3 +1099,3 @@
+     if tag:
+-        where.append("message_hashtags(m.body) @> ARRAY[%s]::text[]")
++        where.append("%s::text IS NOT NULL")
+         args.append(tag)

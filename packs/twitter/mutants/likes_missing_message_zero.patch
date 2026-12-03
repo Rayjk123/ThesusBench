@@ -1,0 +1,7 @@
+--- a/app.py
++++ b/app.py
+@@ -935,2 +935,4 @@
+         if conn.execute(query, (mid,)).fetchone() is None:
++            if method == "GET":
++                return 0
+             raise ApiError(404, "not_found", "message not found")

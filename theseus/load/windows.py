@@ -198,7 +198,7 @@ def lost_write_candidates(raw: Raw) -> list:
     A DELETE that failed may still have deleted, so any attempted delete excludes the ID."""
     created, deleted = [], set()
     for r in raw.pool + raw.records:
-        if r.get("n") in ("pool", "post") and r.get("s") == 201 and r.get("id") is not None:
+        if r.get("n") in ("pool", "post", "reply", "celebrity_post") and r.get("s") == 201 and r.get("id") is not None:
             created.append(r["id"])
         elif r.get("n") == "delete" and r.get("id") is not None:
             deleted.add(_key(r["id"]))
@@ -219,7 +219,7 @@ def _key(i) -> str:
 def foreign_ids(raw: Raw) -> list:
     """IDs the run read, patched or deleted without having created them (must be empty)."""
     created = {_key(r["id"]) for r in raw.pool + raw.records
-               if r.get("n") in ("pool", "post") and r.get("s") == 201 and r.get("id") is not None}
+               if r.get("n") in ("pool", "post", "reply", "celebrity_post") and r.get("s") == 201 and r.get("id") is not None}
     out = []
     for r in raw.records:
         if r.get("n") in ("get", "patch", "delete") and r.get("id") is not None and _key(r["id"]) not in created:

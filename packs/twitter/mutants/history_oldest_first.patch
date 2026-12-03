@@ -1,0 +1,7 @@
+--- a/app.py
++++ b/app.py
+@@ -1111,3 +1111,3 @@
+             "SELECT id, body, edited_at FROM message_edits WHERE message_id = %s"
+-            f"{boundary} ORDER BY edited_at DESC, id DESC LIMIT %s",
++            f"{boundary} ORDER BY edited_at ASC, id ASC LIMIT %s",
+             (mid, *(after or ()), limit + 1),

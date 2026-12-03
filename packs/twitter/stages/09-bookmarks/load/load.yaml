@@ -1,0 +1,11 @@
+script: reactions.js
+rate: 300
+duration: 120s
+warmup: 15s
+pool: 0
+mix: {feed: 40, post: 15, explore: 10, bookmark: 15, unbookmark: 10, bookmarks: 10}
+thresholds:
+  p95_ms: 100
+  p95_by_name: {feed: 100}
+  error_rate: 0.001
+lost_writes: check

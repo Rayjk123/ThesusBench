@@ -1,0 +1,9 @@
+# Stage 11: Soft delete
+
+Preserve threads when a message is deleted. Delete the public content and keep the message's identity so replies stay attached.
+
+- An owner still deletes a message with `DELETE /messages/{id}`, returning 204. A repeated delete, edit or new reply to a deleted message returns 404.
+- A deleted message with direct replies is a tombstone on its individual URL and in its parent's replies list. It retains its ID, author, timestamps and optional parent ID. Its body is `[deleted]` and it has `deleted: true`. A deleted message with no direct replies returns 404 on its individual URL and is omitted from reply lists.
+- Existing direct replies remain reachable through a tombstone's replies URL. Their IDs, authors and parent IDs stay the same.
+- Deleted messages never appear in feeds, Explore, user message lists or bookmark lists. These changes are visible on the next request to either replica.
+- Keep Stage 10's rules for live messages and for pagination, including cursors issued before rollout. Previously hard-deleted rows stay absent.

@@ -1,0 +1,8 @@
+# Stage 15: Likes with private counts
+
+Bring likes back while keeping the totals private to each message's author. Retired likes stay discarded. Leave bookmarks in place.
+
+- Signed-in clients like or unlike a live message using PUT or DELETE at `/messages/{id}/likes`. Both return 204 and are idempotent. The signed-in account is the actor. Unexpected body fields get 400 `unknown_field`.
+- Only the message's author can read `GET /messages/{id}/likes`. An anonymous request gets 401. A signed-in non-author gets 403 for a live message. Unknown or deleted messages get 404 after sign-in.
+- The author's result is `{"like_count": 0}` until someone likes the message. Counts reflect acknowledged writes on the next request to either replica.
+- Likes, bookmarks and follow edges are independent. A deleted message's likes are removed.

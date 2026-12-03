@@ -1,0 +1,7 @@
+--- a/app.py
++++ b/app.py
+@@ -1133,3 +1133,3 @@
+                 SELECT followed_id, followed_message_ceiling FROM follows
+-                 WHERE follower_id = %s AND message_visible_to(followed_id, follower_id)
++                 WHERE follower_id = %s AND message_visible_to(followed_id, follower_id) AND FALSE
+             ), pulled AS (

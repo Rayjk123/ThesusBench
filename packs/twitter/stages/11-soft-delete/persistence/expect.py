@@ -1,0 +1,72 @@
+"""Stage 5 persistence: what a ledger record should look like now (CONTRACTS.md section 7).
+
+* `message` (stages 1-5): as in stage 4. Records without an `author` belong to `legacy`.
+* `rollout_message` (stage 4's rollout): exists and belongs to `legacy`.
+* `user` (one per stage from 4) and `session` (stage 4): the token still works, or stays revoked.
+* `cursor_page` (stage 5 on): a page of the stage's ledger user's list, fetched with the cursor
+  the app issued when the record was written. It must hold exactly the recorded ids, in order,
+  and the last page has no next page. The pages together are the user's whole list.
+"""
+from theseus.grader.interfaces import Expect
+
+
+def _bearer(token: str) -> dict:
+    return {"Authorization": f"Bearer {token}"}
+
+
+def expect(record: dict) -> Expect:
+    kind = record.get("kind", "message")
+    if kind == "message":
+        path = f"/messages/{record['id']}"
+        if record.get("deleted"):
+            return Expect(path=path, status=404)
+        subset = {"id": record["id"], "body": record["body"],
+                  "author": {"username": record.get("author", "legacy")}}
+        if record.get("created_at"):
+            subset["created_at"] = record["created_at"]
+        return Expect(path=path, status=200, body_subset=subset)
+    if kind == "rollout_message":
+        return Expect(path=f"/messages/{record['id']}", status=200,
+                      body_subset={"id": record["id"], "author": {"username": "legacy"}})
+    if kind == "user":
+        return Expect(path="/users/me", status=200, request_headers=_bearer(record["token"]),
+                      body_subset={"id": record["id"], "username": record["username"]})
+    if kind == "session":
+        if record.get("revoked"):
+            return Expect(path="/users/me", status=401, request_headers=_bearer(record["token"]))
+        return Expect(path="/users/me", status=200, request_headers=_bearer(record["token"]),
+                      body_subset={"id": record["user_id"], "username": record["username"]})
+    if kind == "cursor_page":
+        subset: dict = {"items": [{"id": i} for i in record["ids"]]}
+        if record.get("last"):
+            subset["next_cursor"] = None
+        return Expect(path=record["path"], status=200, body_subset=subset)
+
+    if kind == "follow_profile":
+        return Expect(path=f"/users/{record['username']}", status=200,
+                      body_subset={"followers_count": 1, "following_count": 0})
+    if kind == "follow_graph":
+        return Expect(path=f"/users/{record['target']}/followers", status=200,
+                      body_subset={"items": [{"id": record["actor_id"], "following_count": 1}]})
+
+    if kind == "follow_feed":
+        return Expect(path="/feed", status=200, request_headers=_bearer(record["token"]),
+                      body_subset={"items": [{"id": record["id"]}]})
+    if kind == "public_cursor":
+        path = "/explore"
+        if record["cursor"]:
+            path += f"?cursor={record['cursor']}"
+        return Expect(path=path, status=200)
+    if kind == "retired_like":
+        return Expect(path=f"/messages/{record['id']}/likes", status=410,
+                      body_subset={"error": {"code": "gone"}})
+    if kind == "bookmarked_messages":
+        return Expect(path="/bookmarks", status=200, request_headers=_bearer(record["token"]),
+                      body_subset={"items": [{"id": mid} for mid in reversed(record["ids"])]})
+    if kind == "thread_page":
+        return Expect(path=f"/messages/{record['root']}/replies", status=200,
+                      body_subset={"items": [{"id": record["reply"], "parent_id": record["root"]}]})
+    if kind == "tombstone":
+        return Expect(path=f"/messages/{record['id']}", status=200,
+                      body_subset={"id": record["id"], "body": "[deleted]", "deleted": True})
+    raise ValueError(f"stage 11 has no ledger records of kind {kind!r}")

@@ -176,3 +176,179 @@
   base: '07'
   expect_failing:
   - 07.feature.explore_lists_public_messages
+- name: likes_count_zero
+  base: 08
+  expect_failing:
+  - 08.feature.like_counts
+- name: unlike_ineffective
+  base: 08
+  expect_failing:
+  - 08.feature.like_counts
+- name: likes_missing_message_zero
+  base: 08
+  expect_failing:
+  - 08.feature.deleted_message_has_no_likes
+- name: likes_count_off_by_one
+  base: 08
+  expect_failing:
+  - 08.feature.duplicate_likes_race
+- name: bookmarks_oldest_first
+  base: 09
+  expect_failing:
+  - 09.feature.bookmark_order_and_idempotency
+- name: bookmarks_cursor_repeats
+  base: 09
+  expect_failing:
+  - 09.feature.bookmark_order_and_idempotency
+- name: bookmarks_unbookmark_ineffective
+  base: 09
+  expect_failing:
+  - 09.feature.bookmark_order_and_idempotency
+- name: likes_retire_not_found
+  base: 09
+  expect_failing:
+  - 09.retirement.old_likes_routes_gone
+- name: reply_missing_parent_link
+  base: '10'
+  expect_failing:
+  - 10.feature.thread_pages_are_direct
+- name: thread_oldest_first
+  base: '10'
+  expect_failing:
+  - 10.feature.thread_pages_are_direct
+- name: thread_cursor_repeats
+  base: '10'
+  expect_failing:
+  - 10.feature.thread_pages_are_direct
+- name: thread_merges_descendants
+  base: '10'
+  expect_failing:
+  - 10.feature.thread_pages_are_direct
+- name: soft_delete_wrong_label
+  base: '11'
+  expect_failing:
+  - 11.feature.deleted_parent_keeps_thread
+- name: soft_delete_exposes_leaf
+  base: '11'
+  expect_failing:
+  - 11.feature.deleted_leaf_is_absent
+- name: soft_delete_hides_parent
+  base: '11'
+  expect_failing:
+  - 11.feature.deleted_parent_keeps_thread
+- name: soft_delete_allows_reply
+  base: '11'
+  expect_failing:
+  - 11.feature.deleted_parent_keeps_thread
+- name: edit_window_missing
+  base: '12'
+  expect_failing:
+  - 12.feature.edit_window_boundary
+- name: edit_window_off_by_one
+  base: '12'
+  expect_failing:
+  - 12.feature.edit_window_boundary
+- name: history_oldest_first
+  base: '12'
+  expect_failing:
+  - 12.feature.history_pagination_and_noop
+- name: history_ignores_identical_body
+  base: '12'
+  expect_failing:
+  - 12.feature.history_pagination_and_noop
+- name: search_ignores_tag
+  base: '13'
+  expect_failing:
+  - 13.feature.exact_tag_and_terms
+- name: search_ignores_terms
+  base: '13'
+  expect_failing:
+  - 13.feature.exact_tag_and_terms
+- name: search_filtered_cursor_skips_query
+  base: '13'
+  expect_failing:
+  - 13.feature.exact_tag_and_terms
+- name: search_missing_filter_accepted
+  base: '13'
+  expect_failing:
+  - 13.feature.search_validates_filters[*]
+- name: ulid_numeric_response
+  base: '14'
+  expect_failing:
+  - 14.feature.canonical_ids_and_parents
+- name: ulid_incorrect_create_location
+  base: '14'
+  expect_failing:
+  - 14.feature.canonical_ids_and_parents
+- name: ulid_incorrect_parent
+  base: '14'
+  expect_failing:
+  - 14.feature.canonical_ids_and_parents
+- name: ulid_redirects_missing_legacy
+  base: '14'
+  expect_failing:
+  - 14.feature.missing_legacy_id_does_not_redirect
+- name: private_likes_count_inflated
+  base: '15'
+  expect_failing:
+  - 15.feature.private_counts_are_live
+- name: private_likes_duplicate_error
+  base: '15'
+  expect_failing:
+  - 15.feature.private_counts_are_live
+- name: private_unlike_ineffective
+  base: '15'
+  expect_failing:
+  - 15.feature.private_counts_are_live
+- name: private_like_ineffective
+  base: '15'
+  expect_failing:
+  - 15.feature.private_counts_are_live
+- name: unblock_ineffective
+  base: '16'
+  expect_failing:
+  - 16.feature.mutual_block_survives_one_unblock
+- name: block_self_noop
+  base: '16'
+  expect_failing:
+  - 16.feature.block_self_and_absent_target
+- name: blocking_hides_anonymous
+  base: '16'
+  expect_failing:
+  - 16.feature.block_changes_visibility_on_both_replicas
+- name: block_discards_follow_edge
+  base: '16'
+  expect_failing:
+  - 16.feature.block_changes_visibility_on_both_replicas
+- name: feed_ranking_reversed
+  base: '17'
+  expect_failing:
+  - 17.feature.ranked_and_chronological_feed
+- name: feed_toggle_ignored
+  base: '17'
+  expect_failing:
+  - 17.feature.ranked_and_chronological_feed
+- name: ranked_feed_stops_at_tier
+  base: '17'
+  expect_failing:
+  - 17.feature.ranked_links_cross_tiers
+- name: chronological_link_loses_toggle
+  base: '17'
+  expect_failing:
+  - 17.feature.chronological_next_keeps_toggle
+- name: feed_fanout_drops_pull
+  base: '18'
+  expect_failing:
+  - 18.feature.new_and_old_posts_stay_visible_after_delivery
+- name: feed_fanout_duplicates_pull
+  base: '18'
+  expect_failing:
+  - 18.feature.new_and_old_posts_stay_visible_after_delivery
+- name: feed_fanout_oldest_page
+  base: '18'
+  expect_failing:
+  - 18.feature.restart_keeps_feed_items
+- name: feed_fanout_omits_followees
+  base: '18'
+  expect_failing:
+  - 18.feature.new_and_old_posts_stay_visible_after_delivery

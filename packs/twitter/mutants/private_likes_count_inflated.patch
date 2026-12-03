@@ -1,0 +1,7 @@
+--- a/app.py
++++ b/app.py
+@@ -1061,3 +1061,3 @@
+             raise ApiError(404, "not_found", "message not found")
+-        return conn.execute("SELECT count(*) FROM message_likes WHERE message_id = %s", (mid,)).fetchone()[0]
++        return conn.execute("SELECT count(*) + 1 FROM message_likes WHERE message_id = %s", (mid,)).fetchone()[0]
+ 

@@ -287,7 +287,12 @@ def seed_users(lb: str, spec: UsersSpec, have: list[dict], transport=None) -> tu
             return None
 
         with ThreadPoolExecutor(max_workers=spec.concurrency) as ex:
-            made = [u for u in ex.map(one, range(start, start + want)) if u is not None]
+            made = []
+            stop = start + want
+            batch_size = spec.concurrency * 32
+            for first in range(start, stop, batch_size):
+                batch = range(first, min(first + batch_size, stop))
+                made.extend(u for u in ex.map(one, batch) if u is not None)
     finally:
         for c in clients:
             c.close()

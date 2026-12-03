@@ -1,0 +1,8 @@
+# Stage 14: ULID message identities
+
+Give all messages and replies stable ULIDs. Existing integer links must still find the same messages.
+
+- Return canonical uppercase ULIDs in every message `id` and reply `parent_id`. A ULID is 26 Crockford Base32 characters, and the leading character is between 0 and 7. Use the creation timestamp as its time component. Assignment must be stable across deploys and replicas.
+- A public GET to an existing integer message URL returns 301 with a relative `Location` pointing to that message's ULID URL. Missing messages and deleted leaves still return 404. Tombstone redirects resolve to the public tombstone without revealing the old body.
+- New creates return a canonical `Location`. Existing integer identifiers remain accepted for writes and nested message routes so clients can migrate without changing request methods. Existing rules for authentication and ownership still apply.
+- Keep all feeds, replies, bookmarks, histories, and search. A pre-rollout cursor still resumes at the same position, returning ULIDs for the same messages.

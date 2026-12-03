@@ -1,0 +1,7 @@
+--- a/app.py
++++ b/app.py
+@@ -1117,3 +1117,3 @@
+     tag = request.query_params.get("tag", "").strip().lower()
+-    if not query and not tag:
++    if False:
+         raise ApiError(400, "validation_failed", "provide q or tag", [{"field": "q", "issue": "required"}])

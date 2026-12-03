@@ -1,0 +1,7 @@
+--- a/app.py
++++ b/app.py
+@@ -1022,3 +1022,3 @@
+     body = validate_write(await read_json_object(request))
+-    reply = await run_in_threadpool(db_create, body, user["id"], mid)
++    reply = await run_in_threadpool(db_create, body, user["id"])
+     return json_response(reply, status=201, headers={"Location": f"/messages/{reply['id']}"})

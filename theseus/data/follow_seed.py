@@ -38,20 +38,19 @@ def follow_edges(n: int, spec: FollowsSpec):
     for i, degree in enumerate(degrees):
         targets = {0} if i in hot_followers else set()
         while len(targets) < degree:
-            available = [target for target in population
-                         if target != i and target not in targets and inbound[target] < inbound_limit]
-            if not available:
-                raise SeedError("follow degree limits prevent completing the graph")
             sample = rng.choices(population, cum_weights=weights, k=2 * (degree - len(targets)))
-            allowed = set(available)
             before = len(targets)
             for target in sample:
-                if target in allowed and target not in targets:
+                if target != i and target not in targets and inbound[target] < inbound_limit:
                     targets.add(target)
                     inbound[target] += 1
                     if len(targets) == degree:
                         break
             if len(targets) == before:
+                available = [target for target in population
+                             if target != i and target not in targets and inbound[target] < inbound_limit]
+                if not available:
+                    raise SeedError("follow degree limits prevent completing the graph")
                 target = rng.choice(available)
                 targets.add(target)
                 inbound[target] += 1

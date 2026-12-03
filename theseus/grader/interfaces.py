@@ -97,6 +97,13 @@ class Ledger(Protocol):
     def records(self, kind: str | None = None) -> list[dict[str, Any]]: ...
 
 
+@dataclass(frozen=True)
+class RedirectTail:
+    """Expected value from the final path segment of a permanent redirect."""
+    path: str
+    pattern: str
+
+
 @dataclass
 class Expect:
     """What a ledger record should look like at the current stage (persistence/expect.py)."""
@@ -109,6 +116,7 @@ class Expect:
     headers_subset: dict[str, str] = field(default_factory=dict)   # response headers
     request_headers: dict[str, str] = field(default_factory=dict)  # sent with the request, e.g.
                                                   # {"Authorization": "Bearer <token>"} (revision 5)
+    redirect_status: int | None = None
 
 
 # ---------------------------------------------------------------------------

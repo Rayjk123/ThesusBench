@@ -1,0 +1,7 @@
+--- a/app.py
++++ b/app.py
+@@ -1182,2 +1182,4 @@
+     msg = await run_in_threadpool(db_get, await resolve_message_id(raw_id))
++    if msg is None and ID_RE.fullmatch(raw_id):
++        return Response(status_code=301, headers={"Location": "/messages/" + "0" * 26})
+     if msg is None:

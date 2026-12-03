@@ -1,0 +1,7 @@
+--- a/app.py
++++ b/app.py
+@@ -951,3 +951,3 @@
+     msg = await run_in_threadpool(db_create, body, user["id"])
+-    return json_response(msg, status=201, headers={"Location": f"/messages/{msg['id']}"})
++    return json_response(msg, status=201, headers={"Location": "/messages/1"})
+ 

@@ -1,0 +1,6 @@
+--- a/app.py
++++ b/app.py
+@@ -594,2 +594,3 @@
+             conn.execute("INSERT INTO user_blocks VALUES (%s, %s) ON CONFLICT DO NOTHING", (actor, target))
++            conn.execute("DELETE FROM follows WHERE follower_id = %s AND followed_id = %s", (actor, target))
+         else:

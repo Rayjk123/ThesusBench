@@ -1,0 +1,8 @@
+# Stage 12: Edit window and history
+
+Let authors edit a message for five minutes and see the previous versions.
+
+- The five-minute window is measured by the service clock from message creation. Allow an edit at exactly five minutes. Later edits return 409 `edit_window_closed`. Existing sign-in, ownership and body validation rules still apply.
+- Every successful edit, including repeating the same body, records the previous body and the time at which it was replaced. History starts when this version deploys.
+- `GET /messages/{id}/edits` is available only to the author. It returns items with `id`, `body` and `edited_at`, most recent first, breaking ties by edit ID descending. Use the standard cursor envelope. A cursor belongs to one message's history.
+- A new message has empty history. After deletion, history returns 404 and old bodies are removed. The public message and thread behavior stays the same.

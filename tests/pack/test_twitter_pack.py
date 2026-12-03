@@ -11,7 +11,7 @@ import pytest
 import yaml
 from openapi_spec_validator import validate
 
-from theseus.grader.interfaces import Expect
+from theseus.grader.interfaces import Expect, RedirectTail
 
 PACK = Path(__file__).resolve().parents[2] / "packs" / "twitter"
 PACK_YAML = yaml.safe_load((PACK / "pack.yaml").read_text())
@@ -63,8 +63,10 @@ def test_persistence_expect(n, stage_dir):
     if n >= 4:   # every message has an author from stage 4; older ones belong to legacy
         subset["author"] = {"username": "legacy"}
         assert mod.expect({**rec, "author": "l04_x"}).body_subset["author"] == {"username": "l04_x"}
-        assert mod.expect({"stage": 4, "kind": "rollout_message", "key": "s04-r-9", "id": 9}) == Expect(
-            path="/messages/9", status=200, body_subset={"id": 9, "author": {"username": "legacy"}})
+        rollout = mod.expect({"stage": 4, "kind": "rollout_message", "key": "s04-r-9", "id": 9})
+        expected_id = 9 if n < 14 else RedirectTail("/messages/9", mod.PUBLIC_ID)
+        assert rollout == Expect(path="/messages/9", status=200, redirect_status=301 if n >= 14 else None,
+                                 body_subset={"id": expected_id, "author": {"username": "legacy"}})
         u = mod.expect({"stage": 4, "kind": "user", "key": "s04-user", "id": 3, "username": "l04_x", "token": "t"})
         assert u.path == "/users/me" and u.request_headers == {"Authorization": "Bearer t"}
         s = mod.expect({"stage": 4, "kind": "session", "key": "k", "username": "m", "user_id": 4, "token": "r",
@@ -73,23 +75,28 @@ def test_persistence_expect(n, stage_dir):
     if n >= 5:   # pages of the ledger user's list, fetched with cursors issued when written
         page = {"stage": 5, "kind": "cursor_page", "key": "s05-page-3", "path": "/users/l/messages?cursor=c",
                 "ids": [9, 8], "last": True}
+        ids = [9, 8] if n < 14 else [RedirectTail(f"/messages/{mid}", mod.PUBLIC_ID) for mid in (9, 8)]
         assert mod.expect(page) == Expect(path="/users/l/messages?cursor=c", status=200,
-                                          body_subset={"items": [{"id": 9}, {"id": 8}], "next_cursor": None})
+                                          body_subset={"items": [{"id": mid} for mid in ids], "next_cursor": None})
         assert "next_cursor" not in mod.expect({**page, "last": False}).body_subset
-    assert mod.expect(rec) == Expect(path="/messages/7", status=200, body_subset=subset)
+    if n >= 14:
+        subset["id"] = RedirectTail("/messages/7", mod.PUBLIC_ID)
+        assert mod.expect(rec) == Expect(path="/messages/7", status=200, body_subset=subset, redirect_status=301)
+    else:
+        assert mod.expect(rec) == Expect(path="/messages/7", status=200, body_subset=subset)
     assert mod.expect({**rec, "deleted": True}) == Expect(path="/messages/7", status=404)
 
 
 def test_mutants_yaml_shape():
     mutants = yaml.safe_load((PACK / "mutants" / "mutants.yaml").read_text())
-    assert len(mutants) == 38
+    assert len(mutants) == 82
     for m in mutants:
         assert {"name", "base", "expect_failing"} <= set(m) <= {"name", "base", "expect_failing", "caught_by"}
         assert m["expect_failing"] or m.get("caught_by") in ("load", "rollout")
         assert (PACK / "reference" / m["base"] / "Dockerfile").exists()
         assert (PACK / "mutants" / f"{m['name']}.patch").exists()
         for tid in m["expect_failing"]:
-            assert tid[:3] in ("01.", "02.", "03.", "04.", "05.", "06.", "07.") and tid[:2] <= m["base"], tid
+            assert tid[:3] in ("01.", "02.", "03.", "04.", "05.", "06.", "07.", "08.", "09.", "10.", "11.", "12.", "13.", "14.", "15.", "16.", "17.", "18.") and tid[:2] <= m["base"], tid
 
 
 @pytest.mark.parametrize("m", yaml.safe_load((PACK / "mutants" / "mutants.yaml").read_text()),

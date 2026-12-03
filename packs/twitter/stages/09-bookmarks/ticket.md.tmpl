@@ -1,0 +1,9 @@
+# Stage 9: Private bookmarks
+
+Replace likes with private bookmarks. Existing likes must be discarded, and they never become bookmarks.
+
+- All GET, PUT and DELETE requests to `/messages/{id}/likes` return 410 `gone`, even for anonymous requests or missing messages.
+- Signed-in users save and remove a bookmark using PUT and DELETE at `/messages/{id}/bookmark`. Writes return 204 and are idempotent. Unknown or deleted messages return 404. Extra JSON object fields return 400 `unknown_field`.
+- Signed-in `GET /bookmarks` lists the caller's saved messages using the existing cursor envelope. Sort by when they were saved, newest first, with message ID descending for ties. Saving an already bookmarked message keeps its position. Remove and save it again to give it a new position.
+- Bookmark cursors belong to the signed-in user's list. Query parameters and headers cannot select another user. Deleting a message removes it from every bookmark list on the next read.
+- Existing messages, follows and feed cursors survive rollout. Remove stored likes without interrupting these existing features.

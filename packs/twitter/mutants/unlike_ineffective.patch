@@ -1,0 +1,7 @@
+--- a/app.py
++++ b/app.py
+@@ -939,3 +939,3 @@
+         elif method == "DELETE":
+-            conn.execute("DELETE FROM likes WHERE message_id = %s AND user_id = %s", (mid, uid))
++            conn.execute("DELETE FROM likes WHERE message_id = %s AND user_id = %s AND FALSE", (mid, uid))
+         else:

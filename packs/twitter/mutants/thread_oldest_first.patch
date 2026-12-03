@@ -1,0 +1,7 @@
+--- a/app.py
++++ b/app.py
+@@ -1012,3 +1012,3 @@
+             f"SELECT {COLUMNS} FROM messages m {WITH_AUTHOR}"
+-            f" WHERE m.parent_id = %s{boundary} ORDER BY m.created_at DESC, m.id DESC LIMIT %s",
++            f" WHERE m.parent_id = %s{boundary} ORDER BY m.created_at ASC, m.id ASC LIMIT %s",
+             (mid, *(after or ()), limit + 1),

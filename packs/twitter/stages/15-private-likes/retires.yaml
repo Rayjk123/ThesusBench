@@ -1,0 +1,3 @@
+retires:
+  - 09.retirement.old_likes_routes_gone
+reason: Stage 15 restores authenticated likes and gives authors exclusive access to counts.

@@ -1,0 +1,3 @@
+retires:
+  - 10.feature.deleted_parent_unlinks_replies
+reason: A deleted parent now stays visible as a tombstone and keeps its replies.

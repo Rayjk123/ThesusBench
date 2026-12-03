@@ -1,0 +1,7 @@
+--- a/app.py
++++ b/app.py
+@@ -140,3 +140,3 @@
+                 DELETE FROM message_edits WHERE message_id = OLD.id;
+-            ELSE
++            ELSIF NEW.body IS DISTINCT FROM OLD.body THEN
+                 INSERT INTO message_edits (message_id, body, edited_at) VALUES (OLD.id, OLD.body, NEW.updated_at);

@@ -1,0 +1,7 @@
+--- a/app.py
++++ b/app.py
+@@ -601,3 +601,3 @@
+ WITH_AUTHOR = "JOIN users u ON u.id = m.author_id"
+-THREAD_VISIBLE = "(m.deleted_at IS NULL OR EXISTS (SELECT 1 FROM messages child WHERE child.parent_id = m.id))"
++THREAD_VISIBLE = "m.deleted_at IS NULL"
+ 

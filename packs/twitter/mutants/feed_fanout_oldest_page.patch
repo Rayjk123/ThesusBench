@@ -1,0 +1,7 @@
+--- a/app.py
++++ b/app.py
+@@ -1153,3 +1153,3 @@
+             SELECT {COLUMNS} FROM page JOIN messages m ON m.id = page.id {WITH_AUTHOR}
+-            ORDER BY page.created_at DESC, page.id DESC
++            ORDER BY page.created_at ASC, page.id ASC
+             """,

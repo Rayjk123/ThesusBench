@@ -10,13 +10,15 @@ import fcntl
 import importlib.util
 import json
 import os
+import re
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import pytest
 
-from theseus.grader.interfaces import Expect
+from theseus.grader.interfaces import Expect, RedirectTail
 
 ENV_VAR = "THESEUS_LEDGER"
 
@@ -88,7 +90,34 @@ def check_expect(client: Any, exp: Expect) -> None:
     if not isinstance(exp, Expect):
         raise TypeError(f"expect() must return Expect or None, got {type(exp).__name__}")
     kw: dict[str, Any] = {"headers": dict(exp.request_headers)} if getattr(exp, "request_headers", None) else {}
-    resp = client.request(exp.method, exp.path, expect_status=exp.status, **kw)
+    def redirect(path: str, status: int):
+        response = client.request("GET", path, expect_status=status, **kw)
+        location = response.headers.get("Location", "")
+        parts = urlsplit(location)
+        assert (location.startswith("/") and not location.startswith("//")
+                and not parts.scheme and not parts.netloc
+                and chr(92) not in location and all(ord(char) > 32 for char in location)), (
+            f"GET {path}: expected a relative redirect, got {location!r}")
+        return location
+
+    cache = {}
+
+    def resolve(value):
+        if isinstance(value, RedirectTail):
+            if value not in cache:
+                location = redirect(value.path, 301)
+                segment = urlsplit(location).path.rsplit("/", 1)[-1]
+                assert re.fullmatch(value.pattern, segment), f"GET {value.path}: invalid redirect {location!r}"
+                cache[value] = segment
+            return cache[value]
+        if isinstance(value, list):
+            return [resolve(item) for item in value]
+        if isinstance(value, dict):
+            return {key: resolve(item) for key, item in value.items()}
+        return value
+
+    path = redirect(exp.path, exp.redirect_status) if exp.redirect_status else exp.path
+    resp = client.request(exp.method, path, expect_status=exp.status, **kw)
     if exp.body_subset is not None:
         try:
             body = resp.json()
@@ -96,7 +125,7 @@ def check_expect(client: Any, exp: Expect) -> None:
             raise AssertionError(f"{exp.method} {exp.path}: body is not JSON: {resp.text[:200]!r}") from None
         if not isinstance(body, dict):
             raise AssertionError(f"{exp.method} {exp.path}: expected a JSON object, got {type(body).__name__}")
-        _match_subset(f"{exp.method} {exp.path}", body, exp.body_subset)
+        _match_subset(f"{exp.method} {exp.path}", body, resolve(exp.body_subset))
     for h, v in exp.headers_subset.items():
         got = resp.headers.get(h)
         if got != v:

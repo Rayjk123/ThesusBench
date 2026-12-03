@@ -20,6 +20,7 @@ from typing import Any
 SINCE = "x-theseus-since"
 UNTIL = "x-theseus-until"
 PREFIX = "x-theseus-"
+VARIANTS = "x-theseus-schema-variants"
 HTTP_METHODS = {"get", "put", "post", "delete", "options", "head", "patch", "trace"}
 
 
@@ -39,12 +40,20 @@ def _mark(node: Any, key: str) -> int | None:
 
 def _gone(node: Any, stage: int) -> bool:
     """True when ``node`` doesn't exist at ``stage``: not added yet, or already retired."""
+    if isinstance(node, dict) and any(not _gone(variant, stage) for variant in node.get(VARIANTS, [])):
+        return False
     since, until = _mark(node, SINCE), _mark(node, UNTIL)
     return (since is not None and since > stage) or (until is not None and until < stage)
 
 
 def _prune(node: Any, stage: int) -> Any:
     if isinstance(node, dict):
+        if variants := node.get(VARIANTS):
+            matches = [variant for variant in variants if not _gone(variant, stage)]
+            if len(matches) > 1:
+                raise SliceError(f"{VARIANTS} has overlapping variants at stage {stage}")
+            if matches:
+                return _prune(matches[0], stage)
         out: dict[str, Any] = {}
         removed_props: list[str] = []
         for key, value in node.items():
