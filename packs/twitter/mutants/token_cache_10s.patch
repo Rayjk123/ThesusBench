@@ -1,0 +1,24 @@
+--- a/app.py
++++ b/app.py
+@@ -45,6 +45,7 @@
+ THROTTLE_WINDOW = timedelta(minutes=15)
+ SCRYPT_N, SCRYPT_R, SCRYPT_P = 2**14, 8, 1
+ RESERVED_USERNAMES = {"legacy"}
++_TOKEN_CACHE: dict = {}
+ ID_RE = re.compile(r"^[1-9][0-9]{0,18}$")
+ MAX_ID = 2**63 - 1
+ EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
+@@ -360,9 +361,13 @@
+     if token is None:
+         raise unauthenticated()
+     th = token_hash(token)
++    hit = _TOKEN_CACHE.get(th)
++    if hit and time.monotonic() - hit[0] < 10:
++        return hit[1], th
+     user = await run_in_threadpool(db_session_user, th)
+     if user is None:
+         raise unauthenticated()
++    _TOKEN_CACHE[th] = (time.monotonic(), user)
+     return user, th
+ 
+ 

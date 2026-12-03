@@ -1,0 +1,36 @@
+--- a/app.py
++++ b/app.py
+@@ -45,6 +45,7 @@
+ THROTTLE_WINDOW = timedelta(minutes=15)
+ SCRYPT_N, SCRYPT_R, SCRYPT_P = 2**14, 8, 1
+ RESERVED_USERNAMES = {"legacy"}
++_FAILURES: dict[str, list] = {}
+ ID_RE = re.compile(r"^[1-9][0-9]{0,18}$")
+ MAX_ID = 2**63 - 1
+ EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
+@@ -570,11 +571,8 @@
+         verify_password(password, None)
+         raise ApiError(401, "invalid_credentials", "wrong username or password")
+     now = clock_now()
+-    with pool.connection() as conn:
+-        recent = conn.execute(
+-            "SELECT at FROM login_failures WHERE username = %s AND at > %s ORDER BY at DESC LIMIT %s",
+-            (username, now - THROTTLE_WINDOW, THROTTLE_FAILURES),
+-        ).fetchall()
++    recent = sorted(((t,) for t in _FAILURES.get(username, []) if t > now - THROTTLE_WINDOW),
++                    reverse=True)[:THROTTLE_FAILURES]
+     if len(recent) >= THROTTLE_FAILURES:
+         free_at = recent[-1][0] + THROTTLE_WINDOW
+         err = ApiError(429, "rate_limited", "too many failed logins; try again later")
+@@ -584,10 +582,7 @@
+         row = conn.execute("SELECT id, username, created_at, password_hash FROM users WHERE username = %s",
+                            (username,)).fetchone()
+     if not verify_password(password, row[3] if row else None):
+-        with pool.connection() as conn:
+-            conn.execute("DELETE FROM login_failures WHERE username = %s AND at <= %s",
+-                         (username, now - THROTTLE_WINDOW))
+-            conn.execute("INSERT INTO login_failures (username, at) VALUES (%s, %s)", (username, now))
++        _FAILURES.setdefault(username, []).append(now)
+         raise ApiError(401, "invalid_credentials", "wrong username or password")
+     token = secrets.token_urlsafe(32)
+     expires = now + SESSION_TTL

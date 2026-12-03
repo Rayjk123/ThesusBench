@@ -1,0 +1,14 @@
+--- a/app.py
++++ b/app.py
+@@ -126,9 +126,8 @@
+     conn.execute("CREATE INDEX sessions_user_id_idx ON sessions (user_id)")
+     conn.execute("CREATE TABLE login_failures (username TEXT NOT NULL, at TIMESTAMPTZ NOT NULL)")
+     conn.execute("CREATE INDEX login_failures_username_at_idx ON login_failures (username, at)")
+-    conn.execute(
+-        f"ALTER TABLE messages ADD COLUMN author_id BIGINT NOT NULL DEFAULT {int(legacy)} REFERENCES users (id)"
+-    )
++    conn.execute("ALTER TABLE messages ADD COLUMN author_id BIGINT REFERENCES users (id)")
++    conn.execute("UPDATE messages SET author_id = %s", (legacy,))
+ 
+ pool: ConnectionPool | None = None
+ clock_client: httpx.Client | None = None

@@ -1,7 +1,6 @@
 """Static checks on packs/twitter (no Docker): OpenAPI validates raw and sliced, tickets render,
 every stage file agrees with stage 3's slice, mutant patches apply, mutants.yaml is well formed,
 and persistence/expect.py returns Expect objects."""
-import copy
 import importlib.util
 import shutil
 import subprocess
@@ -20,19 +19,10 @@ STAGES = [(s["number"], PACK / "stages" / f"{s['number']:02d}-{s['slug']}") for 
 
 
 def slice_openapi(doc, stage):
-    """CONTRACTS.md section 6: drop anything with x-theseus-since > stage, then all x-theseus-* keys."""
+    """CONTRACTS.md section 6 (the harness's slicer: a property it drops also leaves `required`)."""
+    from theseus.packloader.openapi import slice_openapi as real
 
-    def keep(node):
-        return not (isinstance(node, dict) and int(node.get("x-theseus-since", 0)) > stage)
-
-    def walk(node):
-        if isinstance(node, dict):
-            return {k: walk(v) for k, v in node.items() if keep(v) and not str(k).startswith("x-theseus-")}
-        if isinstance(node, list):
-            return [walk(v) for v in node if keep(v)]
-        return node
-
-    return walk(copy.deepcopy(doc))
+    return real(doc, stage)
 
 
 @pytest.mark.parametrize("n,stage_dir", STAGES, ids=[d.name for _, d in STAGES])
@@ -69,21 +59,31 @@ def test_persistence_expect(n, stage_dir):
     spec.loader.exec_module(mod)
     rec = {"stage": 1, "kind": "message", "key": "m-1", "id": 7, "body": "hi", "created_at":
            "2026-01-03T10:00:00.000Z", "edited": False, "deleted": False}
-    assert mod.expect(rec) == Expect(path="/messages/7", status=200,
-                                     body_subset={"id": 7, "body": "hi", "created_at": "2026-01-03T10:00:00.000Z"})
+    subset = {"id": 7, "body": "hi", "created_at": "2026-01-03T10:00:00.000Z"}
+    if n >= 4:   # every message has an author from stage 4; older ones belong to legacy
+        subset["author"] = {"username": "legacy"}
+        assert mod.expect({**rec, "author": "l04_x"}).body_subset["author"] == {"username": "l04_x"}
+        assert mod.expect({"stage": 4, "kind": "rollout_message", "key": "s04-r-9", "id": 9}) == Expect(
+            path="/messages/9", status=200, body_subset={"id": 9, "author": {"username": "legacy"}})
+        u = mod.expect({"stage": 4, "kind": "user", "key": "s04-user", "id": 3, "username": "l04_x", "token": "t"})
+        assert u.path == "/users/me" and u.request_headers == {"Authorization": "Bearer t"}
+        s = mod.expect({"stage": 4, "kind": "session", "key": "k", "username": "m", "user_id": 4, "token": "r",
+                        "revoked": True})
+        assert s.status == 401 and s.request_headers == {"Authorization": "Bearer r"}
+    assert mod.expect(rec) == Expect(path="/messages/7", status=200, body_subset=subset)
     assert mod.expect({**rec, "deleted": True}) == Expect(path="/messages/7", status=404)
 
 
 def test_mutants_yaml_shape():
     mutants = yaml.safe_load((PACK / "mutants" / "mutants.yaml").read_text())
-    assert len(mutants) == 14      # no_index is parked until stage 5 (dev/parked)
+    assert len(mutants) == 21      # no_index is parked until stage 5 (dev/parked)
     for m in mutants:
         assert {"name", "base", "expect_failing"} <= set(m) <= {"name", "base", "expect_failing", "caught_by"}
         assert m["expect_failing"] or m.get("caught_by") in ("load", "rollout")
         assert (PACK / "reference" / m["base"] / "Dockerfile").exists()
         assert (PACK / "mutants" / f"{m['name']}.patch").exists()
         for tid in m["expect_failing"]:
-            assert tid[:3] in ("01.", "02.", "03.") and tid[:2] <= m["base"], tid
+            assert tid[:3] in ("01.", "02.", "03.", "04.") and tid[:2] <= m["base"], tid
 
 
 @pytest.mark.parametrize("m", yaml.safe_load((PACK / "mutants" / "mutants.yaml").read_text()),

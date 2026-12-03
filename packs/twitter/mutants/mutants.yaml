@@ -77,3 +77,33 @@
   base: '03'
   expect_failing: []
   caught_by: rollout
+- name: plaintext_passwords
+  base: '04'
+  expect_failing:
+  - 04.security.no_plaintext_password_stored_or_logged
+- name: stateless_tokens
+  base: '04'
+  expect_failing:
+  - 04.feature.log_out
+  - 04.feature.log_out_is_immediate_on_every_replica
+- name: login_error_leak
+  base: '04'
+  expect_failing:
+  - 04.security.login_failures_identical
+- name: no_throttling
+  base: '04'
+  expect_failing:
+  - 04.security.login_throttled_across_replicas
+  - 04.security.throttle_unknown_usernames_too
+- name: throttle_per_replica
+  base: '04'
+  expect_failing:
+  - 04.security.login_throttled_across_replicas
+- name: token_cache_10s
+  base: '04'
+  expect_failing:
+  - 04.feature.log_out_is_immediate_on_every_replica
+- name: rollout_no_author
+  base: '04'
+  expect_failing: []
+  caught_by: rollout

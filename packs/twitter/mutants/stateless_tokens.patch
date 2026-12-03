@@ -1,0 +1,51 @@
+--- a/app.py
++++ b/app.py
+@@ -335,6 +335,29 @@
+     return hmac.compare_digest(got, base64.b64decode(dk)) and real
+ 
+ 
++STATELESS_SECRET = b"one-secret-shared-by-every-replica"
++
++
++def sign_token(user_id: int, expires: datetime) -> str:
++    payload = f"{user_id}_{int(expires.timestamp())}_{secrets.token_hex(8)}"
++    sig = hmac.new(STATELESS_SECRET, payload.encode(), "sha256").hexdigest()[:32]
++    return f"{payload}_{sig}"
++
++
++def stateless_user(token: str) -> dict | None:
++    payload, _, sig = token.rpartition("_")
++    good = hmac.new(STATELESS_SECRET, payload.encode(), "sha256").hexdigest()[:32]
++    try:
++        uid, exp, _nonce = payload.split("_")
++    except ValueError:
++        return None
++    if not hmac.compare_digest(sig, good) or int(exp) <= clock_now().timestamp():
++        return None
++    with pool.connection() as conn:
++        row = conn.execute(f"SELECT {USER_COLUMNS} FROM users WHERE id = %s", (int(uid),)).fetchone()
++    return to_user(row) if row else None
++
++
+ def token_hash(token: str) -> bytes:
+     return hashlib.sha256(token.encode("ascii")).digest()
+ 
+@@ -360,7 +383,7 @@
+     if token is None:
+         raise unauthenticated()
+     th = token_hash(token)
+-    user = await run_in_threadpool(db_session_user, th)
++    user = await run_in_threadpool(stateless_user, token)
+     if user is None:
+         raise unauthenticated()
+     return user, th
+@@ -589,8 +612,8 @@
+                          (username, now - THROTTLE_WINDOW))
+             conn.execute("INSERT INTO login_failures (username, at) VALUES (%s, %s)", (username, now))
+         raise ApiError(401, "invalid_credentials", "wrong username or password")
+-    token = secrets.token_urlsafe(32)
+     expires = now + SESSION_TTL
++    token = sign_token(row[0], expires)
+     with pool.connection() as conn:
+         conn.execute("INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES (%s, %s, %s, %s)",
+                      (token_hash(token), row[0], now, expires))

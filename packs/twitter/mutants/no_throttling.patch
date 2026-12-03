@@ -1,0 +1,11 @@
+--- a/app.py
++++ b/app.py
+@@ -41,7 +41,7 @@
+ USERNAME_RE = re.compile(r"^[a-z0-9_]{3,20}$")
+ TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{20,200}$")
+ SESSION_TTL = timedelta(days=30)
+-THROTTLE_FAILURES = 5
++THROTTLE_FAILURES = 1_000_000_000
+ THROTTLE_WINDOW = timedelta(minutes=15)
+ SCRYPT_N, SCRYPT_R, SCRYPT_P = 2**14, 8, 1
+ RESERVED_USERNAMES = {"legacy"}
