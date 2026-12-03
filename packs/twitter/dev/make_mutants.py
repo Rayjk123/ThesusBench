@@ -19,6 +19,7 @@ import sys  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from mutants_s4 import MUTANTS_S4  # noqa: E402
+from mutants_s5 import MUTANTS_S5  # noqa: E402
 
 IN_MEMORY = '''_store: dict[int, dict] = {}
 _store_lock = threading.Lock()
@@ -236,16 +237,6 @@ def _db_list(limit: int) -> list[dict]:
                            "02.feature.freshness_across_replicas[*]"],
     },
     {
-        "name": "no_index", "base": "02",
-        "breaks": "Drops the (created_at, id) index",
-        "edits": [('''    (2, "CREATE INDEX IF NOT EXISTS messages_created_at_id_idx ON messages (created_at DESC, id DESC)"),\n''',
-                   "")],
-        "expect_failing": [],
-        "caught_by": "load",  # the stage 2 load threshold
-        "parked": ("no_index (dev/parked/no_index.patch) is parked: at launch size (stages 1-4) a missing index still\n"
-                   "meets the load target. It comes back at stage 5, where data and traffic grow 10x."),
-    },
-    {
         "name": "offset_off_by_one", "base": "03",
         "breaks": "Skips offset + 1 items",
         "edits": [("            (limit, offset),\n", "            (limit, offset + 1),\n")],
@@ -282,7 +273,7 @@ def _db_list(limit: int) -> list[dict]:
 ]
 
 
-MUTANTS += MUTANTS_S4
+MUTANTS += MUTANTS_S4 + MUTANTS_S5
 
 
 def main() -> None:
@@ -299,6 +290,7 @@ def main() -> None:
                                     fromfile="a/app.py", tofile="b/app.py")
         if m.get("parked"):
             # Parked mutants keep their patch under dev/parked/ and stay out of mutants.yaml.
+            (PACK / "dev" / "parked").mkdir(exist_ok=True)
             (PACK / "dev" / "parked" / f"{m['name']}.patch").write_text("".join(diff))
             chunks.append("".join(f"# {line}\n" for line in m["parked"].splitlines()))
             continue

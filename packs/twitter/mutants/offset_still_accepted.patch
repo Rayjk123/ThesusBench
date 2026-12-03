@@ -1,0 +1,11 @@
+--- a/app.py
++++ b/app.py
+@@ -347,7 +347,7 @@
+ 
+ def list_params(request: Request) -> tuple[int, str | None]:
+     """(limit, raw cursor or None) for a list endpoint. Any form of `offset` is refused first."""
+-    if any(key == "offset" or key.startswith("offset[") for key in request.query_params):
++    if False and any(key == "offset" for key in request.query_params):
+         raise ApiError(400, "offset_not_supported",
+                        "offset paging was removed; follow next_cursor (or links.next) instead")
+     limit = parse_query_int(request, "limit", 1, 100, 50)

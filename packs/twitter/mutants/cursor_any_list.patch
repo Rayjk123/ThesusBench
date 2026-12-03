@@ -1,0 +1,11 @@
+--- a/app.py
++++ b/app.py
+@@ -340,7 +340,7 @@
+         version, got_scope, micros, mid = json.loads(_unb64url(m.group(1)))
+     except (ValueError, TypeError):
+         raise invalid_cursor() from None
+-    if version != 1 or got_scope != scope or type(micros) is not int or type(mid) is not int:
++    if version != 1 or type(micros) is not int or type(mid) is not int:
+         raise invalid_cursor()
+     return EPOCH + timedelta(microseconds=micros), mid
+ 

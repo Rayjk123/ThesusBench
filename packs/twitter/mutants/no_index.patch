@@ -1,0 +1,10 @@
+--- a/app.py
++++ b/app.py
+@@ -73,7 +73,6 @@
+         """,
+     ),
+     # Stage 2: the list reads newest first. This index serves ORDER BY created_at DESC, id DESC.
+-    (2, "CREATE INDEX IF NOT EXISTS messages_created_at_id_idx ON messages (created_at DESC, id DESC)"),
+     # Stage 3: page.total on every list. An exact COUNT(*) per request costs ~12 ms of
+     # Postgres CPU at 100k rows, which the stage's load can't afford. Keep the count in
+     # a one-row table that triggers maintain in the same transaction as each write, so

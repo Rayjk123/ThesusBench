@@ -1,0 +1,30 @@
+--- a/app.py
++++ b/app.py
+@@ -321,7 +321,16 @@
+     return (dt - EPOCH) // timedelta(microseconds=1)
+ 
+ 
++_CURSORS: dict[str, tuple] = {}
++
++
+ def encode_cursor(scope: str, created_at: datetime, mid: int) -> str:
++    token = secrets.token_urlsafe(24)
++    _CURSORS[token] = (scope, created_at, mid)
++    return token
++
++
++def _unused_encode_cursor(scope: str, created_at: datetime, mid: int) -> str:
+     """The position after (created_at, mid) in the list `scope` ("m", or "u<user id>")."""
+     payload = _b64url(json.dumps([1, scope, to_micros(created_at), mid], separators=(",", ":")).encode())
+     return f"{payload}.{_sign(payload)}"
+@@ -333,6 +342,10 @@
+ 
+ def decode_cursor(raw: str, scope: str) -> tuple[datetime, int]:
+     """(created_at, id) of a cursor this service issued for this list, or ApiError 400."""
++    hit = _CURSORS.get(raw)
++    if hit is None or hit[0] != scope:
++        raise invalid_cursor()
++    return hit[1], hit[2]
+     m = CURSOR_RE.fullmatch(raw) if len(raw) <= MAX_CURSOR_LEN else None
+     if m is None or not hmac.compare_digest(_sign(m.group(1)), m.group(2)):
+         raise invalid_cursor()

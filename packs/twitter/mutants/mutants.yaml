@@ -52,8 +52,6 @@
   - 02.feature.freshness_1s
   - 02.feature.deleted_message_disappears
   - 02.feature.freshness_across_replicas[*]
-# no_index (dev/parked/no_index.patch) is parked: at launch size (stages 1-4) a missing index still
-# meets the load target. It comes back at stage 5, where data and traffic grow 10x.
 - name: offset_off_by_one
   base: '03'
   expect_failing:
@@ -107,3 +105,42 @@
   base: '04'
   expect_failing: []
   caught_by: rollout
+- name: no_index
+  base: '05'
+  expect_failing: []
+  caught_by: load
+- name: no_author_index
+  base: '05'
+  expect_failing: []
+  caught_by: load
+- name: cursor_last_id_only
+  base: '05'
+  expect_failing:
+  - 05.feature.delete_last_item_of_page
+- name: cursor_no_tiebreak
+  base: '05'
+  expect_failing:
+  - 05.feature.frozen_clock_ties
+- name: cursor_in_memory
+  base: '05'
+  expect_failing:
+  - 05.feature.alternate_replicas
+  - 05.feature.cursor_survives_restart
+- name: offset_still_accepted
+  base: '05'
+  expect_failing:
+  - 05.retirement.offset_not_supported[*]
+  - 05.retirement.offset_checked_first
+- name: cursor_unsigned
+  base: '05'
+  expect_failing:
+  - 05.feature.tampered_cursor_every_position
+- name: cursor_any_list
+  base: '05'
+  expect_failing:
+  - 05.feature.foreign_cursors
+  - 05.security.cursor_from_another_endpoint
+- name: user_list_shows_all
+  base: '05'
+  expect_failing:
+  - 05.feature.user_list_only_their_messages

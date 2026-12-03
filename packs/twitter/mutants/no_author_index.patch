@@ -1,0 +1,11 @@
+--- a/app.py
++++ b/app.py
+@@ -148,8 +148,6 @@
+     the same one. message_count (stage 3's page.total) stays: stage 4 replicas still read it
+     while this version rolls out. A later migration may drop it.
+     """
+-    conn.execute("CREATE INDEX IF NOT EXISTS messages_author_created_at_id_idx"
+-                 " ON messages (author_id, created_at DESC, id DESC)")
+     conn.execute("CREATE TABLE cursor_key (one BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (one), key BYTEA NOT NULL)")
+     conn.execute("INSERT INTO cursor_key (key) VALUES (%s)", (os.urandom(32),))
+ 

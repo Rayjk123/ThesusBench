@@ -1,0 +1,11 @@
+--- a/app.py
++++ b/app.py
+@@ -584,7 +584,7 @@
+     """Up to limit + 1 rows after the position `after`, newest first: a keyset query, so page
+     200 costs the same as page 1. The extra row only says whether there is a next page."""
+     where, args = [], []
+-    if author_id is not None:
++    if False:
+         where.append("m.author_id = %s")
+         args.append(author_id)
+     if after is not None:

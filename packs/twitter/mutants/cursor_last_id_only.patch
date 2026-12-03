@@ -1,0 +1,13 @@
+--- a/app.py
++++ b/app.py
+@@ -588,8 +588,8 @@
+         where.append("m.author_id = %s")
+         args.append(author_id)
+     if after is not None:
+-        where.append("(m.created_at, m.id) < (%s, %s)")
+-        args += [after[0], after[1]]
++        where.append("(m.created_at, m.id) < (SELECT c.created_at, c.id FROM messages c WHERE c.id = %s)")
++        args += [after[1]]
+     sql = (f"SELECT {COLUMNS} FROM messages m {WITH_AUTHOR}"
+            + (" WHERE " + " AND ".join(where) if where else "")
+            + " ORDER BY m.created_at DESC, m.id DESC LIMIT %s")
