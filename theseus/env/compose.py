@@ -145,6 +145,7 @@ http {{
     server {{
         listen __PUB_IP__:{GW_PORTS['lb']};
         client_max_body_size 0;
+        large_client_header_buffers 4 32k;   # request lines up to 32 KB (long cursors) reach the app
         location / {{
             proxy_pass http://u_lb;
             proxy_pass_header Server;
@@ -207,6 +208,9 @@ http {{
     server {{
         listen {E.LB_PORT};
         client_max_body_size 10m;
+        # Request lines up to 32 KB reach the app (nginx's default answers 414 above 8 KB), so an
+        # app decides itself what a long query string, e.g. a 10 KB cursor, gets.
+        large_client_header_buffers 4 32k;
         location / {{
             proxy_pass http://app;
             proxy_pass_header Server;

@@ -127,7 +127,8 @@ def _stage_dir(n: int) -> Path:
 # ---------------------------------------------------------------------------
 def slice_openapi(doc: Any, stage: int) -> Any:
     def keep(node: Any) -> bool:
-        return not (isinstance(node, dict) and int(node.get("x-theseus-since", 0)) > stage)
+        return not (isinstance(node, dict) and (int(node.get("x-theseus-since", 0)) > stage
+                                                or int(node.get("x-theseus-until", 10**6)) < stage))
 
     def walk(node: Any) -> Any:
         if isinstance(node, dict):

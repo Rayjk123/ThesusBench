@@ -14,9 +14,12 @@ from theseus.load.spec import LoadSpec, find_spec as find_load
 from theseus.data.seed import find_spec as find_seed
 
 OP_WORDS = {"get": "read one message", "post": "create", "patch": "edit",
-            "delete": "delete", "list": "list", "login": "log in"}
+            "delete": "delete", "list": "list", "login": "log in",
+            "walk": "load more (next page with a cursor)", "user_list": "list one user's messages"}
 NAME_WORDS = {"get": "reads of one message", "post": "creates", "patch": "edits",
-              "delete": "deletes", "list": "list requests", "login": "logins"}
+              "delete": "deletes", "list": "list requests", "login": "logins",
+              "walk": "cursor pages up to page 99", "walk_deep": "cursor pages 100 and deeper",
+              "user_list": "per-user list requests"}
 
 
 def _names(ops) -> str:
@@ -80,6 +83,10 @@ def traffic_section(stage_dir: Path) -> str:
         held = " and ".join(f"about {_n(v)} {k}" for k, v in data.items())
         lines.append(f"- Production holds {held}.")
     lines.append(f"- It serves {_n(spec.rate)} requests per second: {mix}.")
+    if spec.walk_pages:
+        lines.append(f"- People scroll: \"load more\" walks follow the cursor up to page "
+                     f"{_n(spec.walk_pages)} at {_n(spec.walk_limit)} messages a page, and every depth "
+                     "counts toward the target.")
     if spec.tokens:
         lines.append(f"- Writes come from about {_n(spec.tokens)} signed-in users, each editing only "
                      "their own messages; reads are anonymous.")

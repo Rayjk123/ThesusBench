@@ -1,14 +1,16 @@
-"""OpenAPI slicing by ``x-theseus-since`` (CONTRACTS.md section 6).
+"""OpenAPI slicing by ``x-theseus-since`` and ``x-theseus-until`` (CONTRACTS.md section 6).
 
 Stage N's ``openapi.yaml`` is cumulative. The slice removes every path, operation,
 parameter or schema property (in fact: any mapping value or list element) whose
-``x-theseus-since`` is greater than N, then removes every ``x-theseus-*`` key.
+``x-theseus-since`` is greater than N, or whose ``x-theseus-until`` (the last stage it
+exists in, for things a later stage retires) is less than N, then removes every
+``x-theseus-*`` key.
 
 Details that the contract leaves open, decided here:
 
 * A removed schema property is also dropped from that schema's ``required`` list.
 * A path item left with no operations is removed.
-* ``x-theseus-since`` may be an int or a numeric string.
+* ``x-theseus-since`` and ``x-theseus-until`` may be ints or numeric strings.
 """
 from __future__ import annotations
 
@@ -16,6 +18,7 @@ import copy
 from typing import Any
 
 SINCE = "x-theseus-since"
+UNTIL = "x-theseus-until"
 PREFIX = "x-theseus-"
 HTTP_METHODS = {"get", "put", "post", "delete", "options", "head", "patch", "trace"}
 
@@ -24,14 +27,20 @@ class SliceError(ValueError):
     pass
 
 
-def _since(node: Any) -> int | None:
-    if isinstance(node, dict) and SINCE in node:
-        v = node[SINCE]
+def _mark(node: Any, key: str) -> int | None:
+    if isinstance(node, dict) and key in node:
+        v = node[key]
         try:
             return int(v)
         except (TypeError, ValueError):
-            raise SliceError(f"{SINCE} must be an integer, got {v!r}") from None
+            raise SliceError(f"{key} must be an integer, got {v!r}") from None
     return None
+
+
+def _gone(node: Any, stage: int) -> bool:
+    """True when ``node`` doesn't exist at ``stage``: not added yet, or already retired."""
+    since, until = _mark(node, SINCE), _mark(node, UNTIL)
+    return (since is not None and since > stage) or (until is not None and until < stage)
 
 
 def _prune(node: Any, stage: int) -> Any:
@@ -39,8 +48,7 @@ def _prune(node: Any, stage: int) -> Any:
         out: dict[str, Any] = {}
         removed_props: list[str] = []
         for key, value in node.items():
-            s = _since(value)
-            if s is not None and s > stage:
+            if _gone(value, stage):
                 if key == "properties":
                     # the whole properties block is gated: treat each as removed
                     removed_props.extend(value.keys() if isinstance(value, dict) else [])
@@ -48,8 +56,7 @@ def _prune(node: Any, stage: int) -> Any:
             if key == "properties" and isinstance(value, dict):
                 props: dict[str, Any] = {}
                 for pname, pval in value.items():
-                    ps = _since(pval)
-                    if ps is not None and ps > stage:
+                    if _gone(pval, stage):
                         removed_props.append(pname)
                         continue
                     props[pname] = _prune(pval, stage)
@@ -64,8 +71,7 @@ def _prune(node: Any, stage: int) -> Any:
     if isinstance(node, list):
         res = []
         for item in node:
-            s = _since(item)
-            if s is not None and s > stage:
+            if _gone(item, stage):
                 continue
             res.append(_prune(item, stage))
         return res

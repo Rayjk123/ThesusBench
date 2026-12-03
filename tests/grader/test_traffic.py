@@ -77,3 +77,30 @@ def test_p95_except_named(tmp_path):
     d = _stage(tmp_path, "01-a", 30, None, p95_by_name={"get": 500})
     assert "95% of requests other than reads of one message answered within 50 ms" in traffic_section(d)
     assert "95% of reads of one message answered within 500 ms" in traffic_section(d)
+
+
+def test_cursor_walks(tmp_path):
+    d = tmp_path / "05-a"
+    (d / "load").mkdir(parents=True)
+    (d / "load" / "cursor.js").write_text("export default function () {}\n")
+    doc = {"script": "cursor.js", "rate": 300, "duration": "120s", "walk": {"max_pages": 200, "limit": 20},
+           "mix": {"walk": 40, "list": 25, "user_list": 15, "post": 20},
+           "thresholds": {"p95_ms": 50, "p95_of": ["list", "walk", "user_list", "post"],
+                          "p95_by_name": {"walk_deep": 50}}}
+    (d / "load" / "load.yaml").write_text(yaml.safe_dump(doc))
+    t = traffic_section(d)
+    assert "40% load more (next page with a cursor)" in t and "15% list one user's messages" in t
+    assert "up to page 200 at 20 messages a page" in t
+    assert "95% of cursor pages 100 and deeper answered within 50 ms" in t
+
+    from theseus.load.runner import k6_env
+    from theseus.load.spec import LoadSpecError, load_spec
+
+    env = k6_env(load_spec(d / "load" / "load.yaml"))
+    assert (env["WALK_PAGES"], env["WALK_LIMIT"]) == (200, 20)
+    del doc["walk"]
+    (d / "load" / "load.yaml").write_text(yaml.safe_dump(doc))
+    import pytest
+
+    with pytest.raises(LoadSpecError, match="walk"):
+        load_spec(d / "load" / "load.yaml")

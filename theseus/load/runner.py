@@ -47,6 +47,8 @@ def k6_env(spec: LoadSpec, rate_scale: float = 1.0, duration_s: float | None = N
     }
     if anon_writes_401_ok:
         env["ANON_WRITES_401_OK"] = 1
+    if spec.walk_pages:
+        env["WALK_PAGES"], env["WALK_LIMIT"] = spec.walk_pages, spec.walk_limit
     return env
 
 

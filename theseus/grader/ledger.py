@@ -104,12 +104,23 @@ def check_expect(client: Any, exp: Expect) -> None:
 
 
 def _match_subset(where: str, body: dict[str, Any], subset: dict[str, Any], prefix: str = "") -> None:
-    """Every key of ``subset`` must be in ``body`` with an equal value; dict values recurse."""
+    """Every key of ``subset`` must be in ``body`` with an equal value; dict values recurse, and a
+    list matches a list of the same length element by element (so ``{"items": [{"id": 3}]}``
+    checks ids in order and ignores the items' other fields)."""
     for k, v in subset.items():
         name = f"{prefix}{k}"
         if k not in body:
             raise AssertionError(f"{where}: missing key {name!r} (expected {v!r})")
-        if isinstance(v, dict) and isinstance(body[k], dict):
-            _match_subset(where, body[k], v, prefix=name + ".")
-        elif body[k] != v:
-            raise AssertionError(f"{where}: {name!r} is {body[k]!r}, expected {v!r}")
+        _match_value(where, name, body[k], v)
+
+
+def _match_value(where: str, name: str, got: Any, want: Any) -> None:
+    if isinstance(want, dict) and isinstance(got, dict):
+        _match_subset(where, got, want, prefix=name + ".")
+    elif isinstance(want, list) and isinstance(got, list):
+        if len(got) != len(want):
+            raise AssertionError(f"{where}: {name!r} has {len(got)} elements, expected {len(want)}: {want!r}")
+        for i, (g, w) in enumerate(zip(got, want)):
+            _match_value(where, f"{name}[{i}]", g, w)
+    elif got != want:
+        raise AssertionError(f"{where}: {name!r} is {got!r}, expected {want!r}")

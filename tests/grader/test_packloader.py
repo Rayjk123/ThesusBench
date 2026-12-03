@@ -44,7 +44,7 @@ def test_samplepack_is_sound(pack):
 
 def test_twitter_pack_yaml_loads():
     p = load_pack(ROOT / "packs" / "twitter")
-    assert [s.slug for s in p.stages] == ["crud", "list", "offset-paging", "users-auth"]
+    assert [s.slug for s in p.stages] == ["crud", "list", "offset-paging", "users-auth", "cursor-paging"]
     assert p.auth_from == 4 and not p.auth_on(3) and p.auth_on(4) and p.auth_on(7)
     assert p.validate() == []
 
@@ -95,6 +95,21 @@ def test_slice_removes_paths_left_empty_and_rejects_bad_since():
     doc["paths"]["/a"]["get"]["x-theseus-since"] = "soon"
     with pytest.raises(ValueError):
         slice_openapi(doc, 1)
+
+
+def test_slice_until_retires_after_its_last_stage():
+    doc = {"components": {"schemas": {"P": {"type": "object", "required": ["items", "page", "cursor"],
+                                            "properties": {
+        "items": {"type": "array"},
+        "page": {"x-theseus-since": 3, "x-theseus-until": 4, "type": "object"},
+        "cursor": {"x-theseus-since": 5, "type": "string"}}}}},
+           "enum": [{"x-theseus-until": 2, "const": "a"}, {"const": "b"}]}
+    p3, p5 = (slice_openapi(doc, n)["components"]["schemas"]["P"] for n in (3, 5))
+    assert set(p3["properties"]) == {"items", "page"} and p3["required"] == ["items", "page"]
+    assert set(p5["properties"]) == {"items", "cursor"} and p5["required"] == ["items", "cursor"]
+    assert slice_openapi(doc, 2)["enum"] == [{"const": "a"}, {"const": "b"}]
+    assert slice_openapi(doc, 3)["enum"] == [{"const": "b"}]
+    assert "x-theseus-until" not in str(slice_openapi(doc, 4))
 
 
 def test_dangling_ref_detected():

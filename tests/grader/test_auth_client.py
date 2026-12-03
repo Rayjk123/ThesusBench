@@ -108,6 +108,17 @@ def test_nested_subset():
         _match_subset("x", {"author": None}, {"author": {"username": "legacy"}})
 
 
+def test_list_subset_element_wise():
+    page = {"items": [{"id": 5, "body": "b"}, {"id": 4, "body": "a"}], "next_cursor": None}
+    _match_subset("x", page, {"items": [{"id": 5}, {"id": 4}], "next_cursor": None})
+    with pytest.raises(AssertionError, match=r"items\[1\].id"):
+        _match_subset("x", page, {"items": [{"id": 5}, {"id": 3}]})
+    with pytest.raises(AssertionError, match="2 elements, expected 1"):
+        _match_subset("x", page, {"items": [{"id": 5}]})
+    with pytest.raises(AssertionError):
+        _match_subset("x", {"items": None}, {"items": [{"id": 5}]})
+
+
 def test_plaintext_matching():
     pw = "pw-secret-12345"
     assert _contains({"a": [{"b": pw}]}, pw, pw.encode().hex())

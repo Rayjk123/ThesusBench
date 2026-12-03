@@ -5,7 +5,10 @@ in the same commit as the code that follows them. Revision 2 (2026-11-30) applie
 changes the env, grader and content build sessions proposed. Revision 3 (2026-11-30)
 adds sections 10–13 for the data, load and run build sessions. Revision 4 (2026-11-30)
 applies what those sessions proposed after building them. Revision 5 (2026-12-02) adds
-accounts (pack.yaml `auth_from`) for Twitter stage 4 and later: see section 14.
+accounts (pack.yaml `auth_from`) for Twitter stage 4 and later: see section 14. Revision 6
+(2026-12-02, Twitter stage 5): `x-theseus-until` in OpenAPI (section 6), list values in
+`Expect.body_subset` (section 7), long request lines through the LB (section 2), and the `walk`
+and `user_list` load ops with `walk:` in load.yaml (section 11).
 
 The full spec is the Claude Doc "TheseusBench — Spec"
 (https://claude.ai/artifact/HJj4SKDCPHV6Tm5ZzrGnoP). It has three tabs: the main
@@ -56,7 +59,9 @@ The stack network is Docker `internal: true`: no route out, and no route to the 
 ports bound to `127.0.0.1`. Each replica, Postgres and Mongo is capped at one CPU
 (`cpus: 1`), so load results don't depend on the host's core count. The LB and gateway send `server_tokens off` and pass the
 app's own `Server` header through unchanged. The LB accepts bodies up to 10 MB, so the
-app (not nginx) answers oversized requests.
+app (not nginx) answers oversized requests. The LB and the gateway's LB port accept request lines
+and headers up to 32 KB (`large_client_header_buffers 4 32k`), so a long query string (stage 5's
+10 KB cursor) reaches the app instead of getting nginx's 414.
 
 The harness and grader run **on the host**. Each stack publishes these ports bound to
 `127.0.0.1` only, so containers (including the agent) can't reach them: the LB, each
@@ -168,8 +173,11 @@ across every endpoint (error envelope and codes, 413, 415, headers, clock) go in
 pack fragment, not in a single stage's ticket.
 
 **OpenAPI slicing.** The loader takes stage N's `openapi.yaml`, removes every path,
-operation, parameter or schema property whose `x-theseus-since` is greater than N, then
-removes all `x-theseus-*` keys. The result is what the agent sees and what the
+operation, parameter or schema property whose `x-theseus-since` is greater than N, or whose
+`x-theseus-until` (revision 6: the last stage it exists in, for what a later stage removes, e.g.
+stage 3's `offset` and `page` with `x-theseus-until: 4`) is less than N, then removes all
+`x-theseus-*` keys. A removed property also leaves its schema's `required`, so a field that is
+required from a later stage on goes in `required` with its property marked `x-theseus-since`. The result is what the agent sees and what the
 `api` fixture validates against.
 
 ## 7. Tests: markers, IDs and fixtures
@@ -300,6 +308,12 @@ logs and the k6 summary go under `out_dir` (`runs/<run>/stages/NN/load`):
 - **Load ramps over the pack.** Twitter stages 1-4 run at launch size (10,000 messages,
   30 requests per second); stage 5 is a 10x jump. Load-caught mutants belong to the first
   stage whose load would catch them.
+- **Cursor walks (revision 6).** Ops `walk` and `user_list` may appear in `mix`; the shared
+  library doesn't implement them, the stage's script does (in `custom`). `walk: {max_pages, limit}`
+  in load.yaml (required with the `walk` op) reaches k6 as `WALK_PAGES` / `WALK_LIMIT` and the
+  Traffic section as "walks follow the cursor up to page N". A request name in the raw log may
+  differ from its op (stage 5 logs walk pages 100+ as `walk_deep`); `p95_of` and `p95_by_name`
+  take request names, and the Traffic section words them (`NAME_WORDS` in traffic.py).
 
 ## 12. Agents (`theseus/agents/api.py`)
 
@@ -383,7 +397,8 @@ running as regression tests. New fixture `find_plaintext(needle) -> list[str]`: 
 exact string occurs, searched read-only in every Postgres table, every Mongo collection and every
 replica's full log (env adapter `logs`). `Expect` gains `request_headers` (sent with the check's
 request), and a dict value in `body_subset` now matches as a subset (`{"author": {"username":
-"legacy"}}`).
+"legacy"}}`). Revision 6: a list value matches a list of the same length element by element, so
+`{"items": [{"id": 9}, {"id": 8}]}` checks a page's ids in order and ignores the other fields.
 
 **Seeder (section 10).** `seed/spec.yaml` may have `users: {target_total, concurrency}`. In an
 auth stage the seeder first tops users up through the API (`seed000000`, ... with passwords
