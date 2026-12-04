@@ -85,6 +85,13 @@ def record_key(rec: dict[str, Any], index: int) -> str:
     return str(key).replace("[", "(").replace("]", ")")
 
 
+def _relative_location(location: str) -> bool:
+    parts = urlsplit(location)
+    return (location.startswith("/") and not location.startswith("//")
+            and not parts.scheme and not parts.netloc and not parts.fragment
+            and chr(92) not in location and all(ord(char) > 32 for char in location))
+
+
 def check_expect(client: Any, exp: Expect) -> None:
     """Run one Expect against the stack through a ContractClient."""
     if not isinstance(exp, Expect):
@@ -93,11 +100,7 @@ def check_expect(client: Any, exp: Expect) -> None:
     def redirect(path: str, status: int):
         response = client.request("GET", path, expect_status=status, **kw)
         location = response.headers.get("Location", "")
-        parts = urlsplit(location)
-        assert (location.startswith("/") and not location.startswith("//")
-                and not parts.scheme and not parts.netloc
-                and chr(92) not in location and all(ord(char) > 32 for char in location)), (
-            f"GET {path}: expected a relative redirect, got {location!r}")
+        assert _relative_location(location), f"GET {path}: expected a relative redirect, got {location!r}"
         return location
 
     cache = {}
@@ -130,6 +133,34 @@ def check_expect(client: Any, exp: Expect) -> None:
         got = resp.headers.get(h)
         if got != v:
             raise AssertionError(f"{exp.method} {exp.path}: header {h!r} is {got!r}, expected {v!r}")
+
+    if exp.paginated_item is not None:
+        _check_paginated_item(client, path, resp, resolve(exp.paginated_item), exp.status, kw)
+
+
+def _check_paginated_item(client, path, response, expected, status, kwargs):
+    first_path = path
+    visited = {path}
+    for _ in range(1000):
+        page = response.json()
+        for item in page["items"]:
+            if not isinstance(item, dict):
+                continue
+            try:
+                _match_subset(f"GET {path}", item, expected)
+            except AssertionError:
+                continue
+            return
+        next_path = page["links"]["next"]
+        if next_path is None:
+            raise AssertionError(f"GET {first_path}: no page contained the recorded item {expected!r}")
+        assert isinstance(next_path, str) and _relative_location(next_path), (
+            f"GET {path}: invalid next-page link {next_path!r}")
+        assert next_path not in visited, f"GET {path}: repeated next-page link {next_path!r}"
+        visited.add(next_path)
+        path = next_path
+        response = client.request("GET", path, expect_status=status, **kwargs)
+    raise AssertionError(f"GET {first_path}: exceeded 1,000 pages while locating {expected!r}")
 
 
 def _match_subset(where: str, body: dict[str, Any], subset: dict[str, Any], prefix: str = "") -> None:

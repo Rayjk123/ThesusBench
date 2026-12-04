@@ -1,7 +1,7 @@
 [project]
 name = "theseus"
 version = "0.0.1"
-description = "TheseusBench: a long-horizon agent coding benchmark"
+description = "ThesusBench: a long-horizon agent coding benchmark"
 requires-python = ">=3.12"
 dependencies = [
   "typer>=0.12",

@@ -1,10 +1,10 @@
 <!-- Export of the main tab of the spec doc. The doc is the source of truth. -->
 
-# TheseusBench — Spec
+# ThesusBench specification
  · 
 
 ## Overview and goals
-TheseusBench measures how long an agent can keep extending one codebase before it breaks. The name comes from the Ship of Theseus: every part gets replaced, but the app and its data must keep working. The benchmark is a framework, and each application is a pluggable *pack*: Twitter first, then Netflix and Instagram. In each pack the agent builds the app over about 20 stages. Each stage is a ticket applied to the code the agent left behind.
+ThesusBench measures how long an agent can keep extending one codebase before it breaks. The name comes from the Ship of Theseus. The parts change while the app and its data keep working. Each application in the benchmark is a pluggable *pack*, starting with Twitter and followed by Netflix and Instagram. In each pack the agent builds the app over about 20 stages. Each stage is a ticket applied to the code the agent left behind.
 Some stages contradict earlier ones on purpose. That tests whether the agent understands its existing code and can change it, rather than only adding code on top.
 Goals
 Measure horizon: the last stage an agent passes before it fails badly.

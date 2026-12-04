@@ -8,7 +8,7 @@ from typing import Any
 
 import jsonschema
 
-from theseus.grader.selection import RESULT_SUITES
+from theseus.grader.selection import CLEAN_SUITES, RESULT_SUITES
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 RESULTS_SCHEMA = REPO_ROOT / "schemas" / "results.schema.json"
@@ -49,6 +49,35 @@ def suite_summary(tests: list[dict[str, Any]]) -> dict[str, Any]:
                 f["message"] = t["message"]
             s["failures"].append(f)
     return s
+
+
+def evidence_problems(doc: dict[str, Any], steps: Iterable[dict[str, Any]], *,
+                      require_seed: bool, require_load: bool) -> list[str]:
+    """Minimum evidence for a complete lifecycle result, shared with pack validation."""
+    required = {
+        1: "present", 2: "agent", 3: "freeze", 4: "build", 5: "clean_stack",
+        6: "clean_suites", 7: "rollout", 8: "persistence", 12: "checkpoint",
+    }
+    if require_seed:
+        required[9] = "seed"
+    if require_load:
+        required[10] = "load"
+    by_step = {entry["step"]: entry for entry in steps}
+    problems = []
+    for number, name in sorted(required.items()):
+        entry = by_step.get(number, {})
+        if entry.get("name") != name or entry.get("status") != "ok":
+            problems.append(f"step {number} {name}: {entry.get('status', 'missing')}")
+    suites = doc.get("suites", {})
+    for name in (*CLEAN_SUITES, "persistence"):
+        if name not in suites:
+            problems.append(f"suite {name} not graded")
+    feature = suites.get("feature", {})
+    if feature.get("passed", 0) + feature.get("failed", 0) == 0:
+        problems.append("no feature tests recorded")
+    if require_load and not {"p95_ms", "error_rate", "lost_writes"} <= (doc.get("load") or {}).keys():
+        problems.append("no complete load result")
+    return problems
 
 
 def verdict(doc: dict[str, Any], errors: list[str]) -> str:

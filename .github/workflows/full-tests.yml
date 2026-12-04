@@ -1,0 +1,30 @@
+name: Full test suite
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pytest:
+    if: github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, macOS, theseus-release]
+    timeout-minutes: 120
+    env:
+      THESEUS_DOCKER_TESTS: '1'
+      THESEUS_LOAD_DOCKER: '1'
+      THESEUS_R6_LIVE: '0'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Check runner
+        run: |
+          uv --version | awk '$1 == "uv" && $2 == "0.13.9" { matched = 1 } END { exit !matched }'
+          docker info --format '{{.ServerVersion}}'
+          docker compose version
+          rg --version
+      - run: uv sync --locked --all-extras --python 3.12
+      - name: Run pytest with Docker enabled
+        run: uv run --locked --python 3.12 pytest -q -ra

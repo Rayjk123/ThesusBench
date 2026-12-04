@@ -117,6 +117,7 @@ class Expect:
     request_headers: dict[str, str] = field(default_factory=dict)  # sent with the request, e.g.
                                                   # {"Authorization": "Bearer <token>"} (revision 5)
     redirect_status: int | None = None
+    paginated_item: dict[str, Any] | None = None  # match one item across cursor pages
 
 
 # ---------------------------------------------------------------------------

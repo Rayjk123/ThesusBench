@@ -76,7 +76,7 @@ def build(run_dir: Path) -> dict[str, Any]:
 
 TEMPLATE = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>TheseusBench run {{ r.run }}</title>
+<title>ThesusBench run {{ r.run }}</title>
 <style>
 :root{--bg:#fbfbf9;--fg:#1d1d1b;--muted:#6b6b66;--line:#e3e2dc;--card:#fff;--pass:#1f7a3f;--fail:#b3261e;--warn:#9a6700}
 @media (prefers-color-scheme: dark){:root{--bg:#161614;--fg:#ecebe6;--muted:#a3a29b;--line:#34332f;--card:#1f1f1c;--pass:#5cc285;--fail:#f08a80;--warn:#e0b350}}

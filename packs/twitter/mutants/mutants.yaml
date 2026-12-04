@@ -271,7 +271,8 @@
 - name: search_missing_filter_accepted
   base: '13'
   expect_failing:
-  - 13.feature.search_validates_filters[*]
+  - 13.feature.search_validates_filters[params0]
+  - 13.feature.search_validates_filters[params3]
 - name: ulid_numeric_response
   base: '14'
   expect_failing:

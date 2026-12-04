@@ -24,7 +24,10 @@ export function setup() {
   if (authored.status !== 201) throw new Error('could not create the sample for private counts');
   const sample = http.get(base + '/explore?limit=100');
   if (sample.status !== 200) throw new Error('could not find messages for reaction traffic');
-  const ids = sample.json('items').map(message => message.id);
+  // Ledger accounts own fixture messages whose exact counts are checked after rollout.
+  const ids = sample.json('items')
+    .filter(message => !/^l[0-9]{2}_/.test(message.author.username))
+    .map(message => message.id);
   if (!ids.length) throw new Error('no messages for reaction traffic');
   console.log(JSON.stringify({ev: "start", t: Date.now()}));
   return {users, ids, ownId: authored.json("id")};

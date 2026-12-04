@@ -67,7 +67,7 @@ def _earlier_expect(record: dict) -> Expect:
                       body_subset={"items": [{"id": mid} for mid in reversed(record["ids"])]})
     if kind == "thread_page":
         return Expect(path=f"/messages/{record['root']}/replies", status=200,
-                      body_subset={"items": [{"id": record["reply"], "parent_id": record["root"]}]})
+                      paginated_item={"id": record["reply"], "parent_id": record["root"]})
     if kind == "tombstone":
         return Expect(path=f"/messages/{record['id']}", status=200,
                       body_subset={"id": record["id"], "body": "[deleted]", "deleted": True})
@@ -91,7 +91,10 @@ def expect(record: dict) -> Expect:
         old_id = record["id"]
         return replace(expected, redirect_status=301 if type(old_id) is int else None,
                        body_subset={**expected.body_subset, "id": message_id(old_id)})
-    if kind in {"cursor_page", "follow_feed", "bookmarked_messages", "thread_page"}:
+    if kind == "thread_page":
+        return replace(expected, paginated_item={
+            key: message_id(value) for key, value in expected.paginated_item.items()})
+    if kind in {"cursor_page", "follow_feed", "bookmarked_messages"}:
         body = expected.body_subset
         items = [{key: message_id(value) for key, value in item.items()} for item in body["items"]]
         return replace(expected, body_subset={**body, "items": items})

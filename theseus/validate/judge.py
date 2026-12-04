@@ -8,6 +8,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Sequence
 from typing import Any
 
+from theseus.grader.results import evidence_problems
 from theseus.packloader import glob_match
 
 HEADROOM = 0.30          # load thresholds must be met with at least 30% to spare
@@ -28,7 +29,8 @@ def classify_mutant(expect_failing: Sequence[str], tests: Iterable[dict[str, Any
     """
     tests = list(tests)
     ids = [t["id"] for t in tests]
-    failed = {t["id"] for t in tests if t["outcome"] == "failed"}
+    failed = {t["id"] for t in tests
+              if t["outcome"] == "failed" and t.get("kind") in ("assertion", "contract")}
     expected = {i for i in ids if any(glob_match(g, i) for g in expect_failing)}
     named = sorted(failed & expected)
     elsewhere = sorted(failed - expected)
@@ -93,7 +95,7 @@ def load_checks(result: dict[str, Any] | None, headroom: float = HEADROOM) -> tu
 
 def reference_checks(doc: dict[str, Any] | None, steps: dict[str, Any] | None, has_load: bool,
                      load_result: dict[str, Any] | None, rollout: dict[str, Any] | None,
-                     headroom: float = HEADROOM) -> dict[str, Any]:
+                     headroom: float = HEADROOM, *, has_seed: bool = True) -> dict[str, Any]:
     """A reference stage must pass every suite 100%, deploy cleanly and meet load with headroom."""
     problems: list[str] = []
     warnings: list[str] = []
@@ -111,19 +113,14 @@ def reference_checks(doc: dict[str, Any] | None, steps: dict[str, Any] | None, h
         if s["failed"]:
             ids = [f"{f['id']} ({f['kind']})" for f in s.get("failures", [])]
             problems.append(f"{name}: {s['failed']} failed: {', '.join(ids[:8])}")
-    for name in CLEAN:
-        if name not in suites:
-            warnings.append(f"suite {name} not run")
-    if "persistence" not in suites:
-        problems.append("persistence not graded")
     out["suites"] = suites
     if doc.get("verdict") != "pass":
         problems.append(f"stage verdict {doc.get('verdict')}")
     st = (steps or {}).get("steps") or []
-    bad = [f"step {e['step']} {e['name']}: {e['status']}" + (f" ({e.get('message', '')[:200]})" if e.get("message")
-                                                             else "")
-           for e in st if e["status"] != "ok"]
-    problems += bad
+    checked_doc = {**doc, "load": (load_result or {}).get("load")}
+    problems.extend(evidence_problems(checked_doc, st, require_seed=has_seed, require_load=has_load))
+    problems.extend((steps or {}).get("evidence_errors", []))
+    problems = list(dict.fromkeys(problems))
     if (steps or {}).get("grader_errors"):
         problems.append(f"grader errors: {steps['grader_errors'][:3]}")
     if has_load:

@@ -65,7 +65,7 @@ def expect(record: dict) -> Expect:
                       body_subset={"items": [{"id": mid} for mid in reversed(record["ids"])]})
     if kind == "thread_page":
         return Expect(path=f"/messages/{record['root']}/replies", status=200,
-                      body_subset={"items": [{"id": record["reply"], "parent_id": record["root"]}]})
+                      paginated_item={"id": record["reply"], "parent_id": record["root"]})
     if kind == "tombstone":
         return Expect(path=f"/messages/{record['id']}", status=200,
                       body_subset={"id": record["id"], "body": "[deleted]", "deleted": True})

@@ -1141,8 +1141,13 @@ def db_search(query: str, tag: str, after: tuple[datetime, int] | None, limit: i
         args.extend(after)
     with pool.connection() as conn:
         return conn.execute(
-            f"SELECT {COLUMNS} FROM messages m {WITH_AUTHOR} WHERE {' AND '.join(where)}"
-            " ORDER BY m.created_at DESC, m.id DESC LIMIT %s",
+            # Match first so LIMIT cannot favor a chronological index scan that
+            # retokenizes unrelated messages. Resolve authors and parents for the page only.
+            f"WITH matches AS MATERIALIZED (SELECT m.id, m.created_at FROM messages m"
+            f" WHERE {' AND '.join(where)}),"
+            " page AS MATERIALIZED (SELECT id, created_at FROM matches ORDER BY created_at DESC, id DESC LIMIT %s)"
+            f" SELECT {COLUMNS} FROM page JOIN messages m ON m.id = page.id {WITH_AUTHOR}"
+            " ORDER BY page.created_at DESC, page.id DESC",
             (*args, limit + 1),
         ).fetchall()
 

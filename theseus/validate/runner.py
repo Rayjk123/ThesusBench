@@ -167,6 +167,8 @@ def reference_run(ctx: Ctx, rid: str) -> Path:
 
 
 def judge_reference(ctx: Ctx, run_dir: Path) -> list[dict[str, Any]]:
+    from theseus.data.seed import find_spec as find_seed_spec
+
     pack = load_pack(ctx.cfg.pack)
     out = []
     for n in ctx.cfg.stages:
@@ -175,7 +177,7 @@ def judge_reference(ctx: Ctx, run_dir: Path) -> list[dict[str, Any]]:
         has_load = (st.dir / "load" / "load.yaml").exists()
         r = judge.reference_checks(_read(run_dir / "results" / f"{nn(n)}.json"), _read(sdir / "steps.json"),
                                    has_load, _read(sdir / "load" / "result.json"), _read(sdir / "rollout.json"),
-                                   ctx.cfg.headroom)
+                                   ctx.cfg.headroom, has_seed=find_seed_spec(st.dir) is not None)
         r["stage"] = n
         out.append(r)
     return out
@@ -282,9 +284,9 @@ def load_mutant_job(ctx: Ctx, m: Mutant) -> dict[str, Any]:
     stack = _stack_name(ctx.cfg.run_id, f"l-{m.name}")
     try:
         _up(ctx, stack, tag, "production")
-        seeded = None
-        for s in range(1, n + 1):           # the same top-ups a run makes before this stage's load
-            seeded = ctx.steps.seed(stack, pack.stage(s).dir, d / "seed")
+        # This stack starts on the mutant's own API version. Earlier seed writers
+        # may use endpoints or authentication rules that have since been retired.
+        seeded = ctx.steps.seed(stack, pack.stage(n).dir, d / "seed")
         busy = running_projects()
         r = ctx.steps.load(stack, pack.stage(n).dir, d / "load")
         busy = sorted(set(busy) | set(running_projects()))
@@ -413,6 +415,16 @@ def validate_pack(cfg: ValidateConfig, steps: Steps | None = None) -> dict[str, 
             run_dir = reference_run(ctx, f"{cfg.run_id}-ref")
         report["reference_run"] = str(run_dir) if run_dir else None
         if run_dir is not None:
+            from theseus.orchestrator.provenance import inputs
+
+            metadata = _read(run_dir / "run.json") or {}
+            report["reference_inputs"] = metadata.get("inputs")
+            if (metadata.get("agent") != "reference" or not metadata.get("finished") or metadata.get("interrupted")
+                    or metadata.get("inputs") != inputs(pack.root) or metadata.get("seed") != cfg.seed):
+                report["errors"].append({
+                    "job": "reference provenance",
+                    "error": "Expected a completed reference run with matching inputs and seed.",
+                })
             report["reference"] = judge_reference(ctx, run_dir)
             for r in report["reference"]:
                 log(f"reference stage {r['stage']}: {'ok' if r['ok'] else 'FAIL'} {r['problems']}")
@@ -527,6 +539,7 @@ def _judge_mutant(m: Mutant, res: dict[str, Any] | None, extra: dict[str, Any] |
         if extra is None or extra.get("error"):
             out["verdict"] = "error"
     if res.get("grader_errors"):
+        out["verdict"] = "error"
         out["warnings"] = out["warnings"] + [f"grader errors: {res['grader_errors'][:3]}"]
     return out
 
@@ -552,7 +565,7 @@ def summarize(report: dict[str, Any]) -> None:
         fails += [f"reference {nn(r['stage'])}: {p}" for p in r["problems"]]
         warns += [f"reference {nn(r['stage'])}: {w}" for w in r.get("warnings", [])]
     for m in report.get("mutants") or []:
-        if m["verdict"] in ("fail", "error"):
+        if m["verdict"] != "pass":
             why = m.get("error") or (m.get(m.get("expected_catcher")) or {}).get("error") or "not caught"
             fails.append(f"mutant {m['name']}: {m['verdict']} ({why})")
         if m.get("expected_but_passed") and m["verdict"] == "pass":
@@ -565,6 +578,8 @@ def summarize(report: dict[str, Any]) -> None:
         for n, s in fl["per_stage"].items():
             if s["runs"] < fl["repeat"]:
                 fails.append(f"flake check stage {n}: only {s['runs']} of {fl['repeat']} runs completed")
+            if not s["tests"] or s["always_failed"] or s["errors"]:
+                fails.append(f"flake check stage {n}: empty, failing, or incomplete evidence")
     for e in report.get("errors") or []:
         fails.append(f"{e['job']}: {e['error'][:300]}")
     report["failures"], report["warnings"] = fails, warns

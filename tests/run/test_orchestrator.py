@@ -203,10 +203,10 @@ def test_no_seed_no_load_and_unavailable(tmp_path):
     o, meta, steps = _run(tmp_path, stages=(1,), no_seed=True, no_load=True)
     assert not [c for c in steps.calls if c[0] in ("seed", "load")]
     doc = json.loads((o.dir / "results" / "01.json").read_text())
-    assert "load" not in doc and meta["verdicts"] == {"01": "pass"}
+    assert "load" not in doc and meta["verdicts"] == {"01": "pass"} and not meta["official"]
     o, meta, _ = _run(tmp_path, stages=(1,), seed_unavailable=True, run_id="rn-u")
     st = json.loads((o.dir / "stages" / "01" / "steps.json").read_text())["steps"]
-    assert {e["name"]: e["status"] for e in st}["seed"] == "unavailable" and meta["verdicts"] == {"01": "pass"}
+    assert {e["name"]: e["status"] for e in st}["seed"] == "unavailable" and meta["verdicts"] == {"01": "error"}
 
 
 def test_forked_start_uses_reference_checkpoint(tmp_path):
@@ -235,6 +235,14 @@ def test_forked_start_without_checkpoint(tmp_path):
     _, meta, steps = _run(tmp_path, stages=(2,), from_stage=2, build_reference=True, run_id="rn-bld")
     assert meta["verdicts"] == {"02": "pass"}
     assert ("agent", "reference", 1) in steps.calls
+
+
+def test_diagnostic_reference_keeps_verified_checkpoint_in_cache(tmp_path):
+    o, _, _ = _run(tmp_path, stages=(1,), agent="reference", run_id="rn-full")
+    _run(tmp_path, stages=(1,), agent="reference", run_id="rn-diagnostic", no_load=True)
+
+    cached = json.loads((o.find_reference_checkpoint(1) / "checkpoint.json").read_text())
+    assert cached["run"] == "rn-full" and cached["evidence_validated"]
 
 
 def test_horizon_and_verdict_helpers():
@@ -266,3 +274,31 @@ def test_failed_ledger_write_fails_persistence(tmp_path, monkeypatch):
     p = doc["suites"]["persistence"]
     assert p["failed"] >= 1 and p["failures"][-1]["id"] == "01.persistence.ledger_write"
     assert doc["verdict"] == "fail" and meta["horizon"] == 0
+
+@pytest.mark.parametrize("method, step", [
+    ("grade", "clean_suites"), ("seed", "seed"), ("load", "load"), ("snapshot", "checkpoint"),
+])
+def test_required_step_failure_cannot_pass_or_cache(tmp_path, monkeypatch, method, step):
+    def failed(*args, **kwargs):
+        raise RuntimeError("injected harness failure")
+
+    monkeypatch.setattr(FakeSteps, method, failed)
+    o, meta, _ = _run(tmp_path, stages=(1,), agent="reference")
+    assert meta["verdicts"] == {"01": "error"}
+    assert meta["horizon"] == 0 and not meta["official"]
+    evidence = json.loads((o.dir / "stages" / "01" / "steps.json").read_text())["evidence_errors"]
+    assert any(step in problem for problem in evidence)
+    assert not o.ref_cache_root().exists()
+
+
+def test_missing_load_result_cannot_pass(tmp_path, monkeypatch):
+    monkeypatch.setattr(FakeSteps, "load", lambda *args: None)
+    _, meta, _ = _run(tmp_path, stages=(1,), agent="reference")
+    assert meta["verdicts"] == {"01": "error"}
+
+
+def test_failed_reference_never_enters_reference_cache(tmp_path):
+    o, meta, _ = _run(tmp_path, stages=(1,), agent="reference", feature_fail={1: 2})
+    assert meta["verdicts"] == {"01": "fail"}
+    assert (o.dir / "checkpoints" / "01" / "checkpoint.json").exists()
+    assert not o.ref_cache_root().exists()

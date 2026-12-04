@@ -1,0 +1,62 @@
+name: Release validation
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: theseus-release-validation
+  cancel-in-progress: false
+
+jobs:
+  twitter:
+    if: github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, macOS, theseus-release]
+    timeout-minutes: 300
+    env:
+      RELEASE_ID: rc-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Check runner
+        run: |
+          uv --version | awk '$1 == "uv" && $2 == "0.13.9" { matched = 1 } END { exit !matched }'
+          docker info --format '{{.ServerVersion}}'
+          rg --version
+      - run: uv sync --locked --all-extras --python 3.12
+      - run: scripts/check-release.sh "$RELEASE_ID"
+      - name: Package validated source candidate
+        run: |
+          mkdir -p release-candidate
+          git archive --format=tar.gz --prefix=ThesusBench/ \
+            --output="release-candidate/ThesusBench-source.tar.gz" "$GITHUB_SHA"
+          cd release-candidate
+          shasum -a 256 ThesusBench-source.tar.gz > SHA256SUMS
+      - name: Upload validated source candidate
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: source-${{ env.RELEASE_ID }}
+          path: release-candidate/
+          if-no-files-found: error
+      - name: Upload reference evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: twitter-${{ env.RELEASE_ID }}
+          if-no-files-found: warn
+          path: |
+            runs/vp-${{ env.RELEASE_ID }}*/validate/report.json
+            runs/vp-${{ env.RELEASE_ID }}*/validate/report.txt
+            runs/vp-${{ env.RELEASE_ID }}-ref/run.json
+            runs/vp-${{ env.RELEASE_ID }}-ref/report.json
+            runs/vp-${{ env.RELEASE_ID }}-ref/results/[0-9][0-9].json
+            runs/vp-${{ env.RELEASE_ID }}-ref/stages/*/steps.json
+            runs/vp-${{ env.RELEASE_ID }}-ref/stages/*/load/result.json
+            runs/rn-${{ env.RELEASE_ID }}-*/run.json
+            runs/rn-${{ env.RELEASE_ID }}-*/report.json
+            runs/rn-${{ env.RELEASE_ID }}-*/results/[0-9][0-9].json
+            runs/rn-${{ env.RELEASE_ID }}-*/stages/*/steps.json
+            runs/rn-${{ env.RELEASE_ID }}-*/stages/*/load/result.json

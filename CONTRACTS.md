@@ -452,3 +452,8 @@ Set `Expect.redirect_status` to verify a redirect at the recorded URL and then c
 destination. The harness follows one same-origin relative location. A body subset may contain
 a `RedirectTail(path, pattern)` in place of an old identifier to derive the current identifier
 from a verified 301 redirect, without assuming the application's migration algorithm.
+
+Use `Expect.paginated_item` for a record that must remain present in a growing collection.
+The grader follows relative `links.next` URLs and matches one item against the supplied
+fields. It fails for missing items, cyclic links, or a walk beyond 1,000 pages. The ordinary
+`body_subset` list comparison still checks exact length and order for snapshot records.

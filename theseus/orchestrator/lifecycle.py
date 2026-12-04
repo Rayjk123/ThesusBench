@@ -23,6 +23,7 @@ from typing import Any, Callable
 
 from theseus.agents.api import AgentResult, Budget
 from theseus.orchestrator.infra import infra_md
+from theseus.orchestrator.provenance import inputs
 from theseus.orchestrator.steps import Steps, Unavailable
 from theseus.packloader import load_pack
 
@@ -109,7 +110,7 @@ class StepLog:
         self.path = path
         self.entries: list[dict[str, Any]] = []
 
-    def run(self, num: int, name: str, fn: Callable[[], Any], *, gating: bool = True) -> tuple[str, Any]:
+    def run(self, num: int, name: str, fn: Callable[[], Any]) -> tuple[str, Any]:
         t0 = time.monotonic()
         e: dict[str, Any] = {"step": num, "name": name}
         try:
@@ -175,10 +176,11 @@ class Orchestrator:
             "run": cfg.run_id, "pack": self.pack.id, "pack_dir": str(Path(cfg.pack).resolve()),
             "stages": cfg.stages, "from": cfg.from_stage, "agent": cfg.agent, "profile": None,
             "model": cfg.model, "credential_kind": None, "seed": cfg.seed, "unsandboxed": cfg.unsandboxed,
-            "official": cfg.agent not in ("external",) and not cfg.unsandboxed,
+            "official": cfg.agent != "external" and not (cfg.unsandboxed or cfg.no_seed or cfg.no_load),
             "keep_going": cfg.keep_going, "no_seed": cfg.no_seed, "no_load": cfg.no_load,
             "budget": asdict(cfg.budget), "started": time.time(), "finished": None, "horizon": None,
             "verdicts": {}, "stopped_early": None, "fork_base": None,
+            "inputs": inputs(self.pack.root),
         }
         if cfg.agent not in ("reference", "external"):
             self.meta["profile"] = cfg.agent
@@ -204,6 +206,8 @@ class Orchestrator:
             self.log(f"=== stage {n}")
             doc = self.stage(n)
             self.verdicts[n] = doc["verdict"]
+            if doc["verdict"] == "error":
+                self.meta["official"] = False
             self.meta["verdicts"] = {nn(k): v for k, v in self.verdicts.items()}
             self.meta["horizon"] = horizon(self.verdicts, cfg.start)
             self._save_meta()
@@ -259,6 +263,11 @@ class Orchestrator:
                         budget=Budget(**meta.get("budget", {})), from_stage=meta.get("from"),
                         model=meta.get("model"))
         o = cls(cfg, steps, runs_root or run_dir.parent, log)
+        if meta.get("inputs") is not None and meta["inputs"] != inputs(o.pack.root):
+            raise RuntimeError("Run inputs changed. Restore the original checkout and runtime before resuming.")
+        if meta.get("inputs") is None:
+            # Legacy runs remain debuggable and lack an original manifest to compare.
+            meta["official"] = False
         o._cleanup_strays()
         done = [n for n in cfg.stages if o._stage_recorded(n)]
         last = done[-1] if done else None
@@ -276,6 +285,8 @@ class Orchestrator:
         o.meta = meta
         o.meta.setdefault("resumed", []).append({"ts": time.time(), "from_stage": todo[0] if todo else None})
         o.verdicts = {n: json.loads((o.results / f"{nn(n)}.json").read_text())["verdict"] for n in done}
+        if "error" in o.verdicts.values():
+            o.meta["official"] = False
         # Forget whatever an unfinished stage left behind.
         for n in cfg.stages:
             if n > last:
@@ -406,7 +417,7 @@ class Orchestrator:
             if agent_res.stopped == "error":
                 raise RuntimeError(f"agent error: {agent_res.message}")
             return agent_res
-        log.run(2, "agent", agent_works, gating=False)
+        log.run(2, "agent", agent_works)
         if agent_res is not None:
             if agent_res.credential_kind and not self.meta.get("credential_kind"):
                 self.meta["credential_kind"] = agent_res.credential_kind
@@ -423,7 +434,7 @@ class Orchestrator:
 
         # 4. Build
         image_tag = f"theseus-run-{cfg.run_id}:{nn(n)}"
-        status, _ = log.run(4, "build", lambda: steps.build(self.repo, image_tag, sdir / "build.log"))
+        status, image_id = log.run(4, "build", lambda: steps.build(self.repo, image_tag, sdir / "build.log"))
         built = status == "ok"
         if not built:
             deploy = {"clean": "build_failed", "production": "build_failed"}
@@ -507,16 +518,18 @@ class Orchestrator:
                                     ledger=self.ledger, take_empty_snapshot=False,
                                     work_dir=sdir / "grade" / "persistence")
                     errors.extend(o.errors)
+                    counts = o.doc.get("suites", {}).get("persistence", {})
+                    if self.ledger.stat().st_size and not (counts.get("passed", 0) + counts.get("failed", 0)):
+                        raise Unavailable("no persistence observations for a nonempty ledger")
                     rng = random.Random(f"{cfg.seed}-{n}")
-                    written = steps.write_ledger(self.prod, st.dir, n, self.ledger, rng)
+                    try:
+                        written = steps.write_ledger(self.prod, st.dir, n, self.ledger, rng)
+                    except Exception as exc:
+                        extra["persistence_failed"] = f"{type(exc).__name__}: {exc}"
+                        raise
                     extra["ledger_written"] = written
                     return written
-                status8, _ = log.run(8, "persistence", persistence)
-                if status8 == "failed":
-                    # The ledger write goes through the app's API. If it fails, the app lost or
-                    # refused data, so the stage can't pass persistence: otherwise the next
-                    # stage would check an empty ledger and count that as 100%.
-                    extra["persistence_failed"] = log.entries[-1].get("message", "step 8 failed")
+                log.run(8, "persistence", persistence)
                 # 9. Seed
                 if cfg.no_seed:
                     log.skip(9, "seed", "--no-seed")
@@ -547,13 +560,38 @@ class Orchestrator:
         static = val if status == "ok" else None
 
         # 12. Record and checkpoint
-        doc = self._record(n, commit, deploy, errors, extra, static, agent_res)
+        checkpoint = None
         if self.prod_up and deploy.get("production") == "rolled_out":
-            log.run(12, "checkpoint", lambda: self._checkpoint(n))
+            status, value = log.run(12, "checkpoint", lambda: self._checkpoint(n))
+            if status == "ok":
+                checkpoint = value
         else:
             log.skip(12, "checkpoint", "production not running the new image")
-        log.save({"fallbacks": getattr(steps, "fallbacks", None) or [], "verdict": doc["verdict"],
-                  "grader_errors": errors})
+        from theseus.data.seed import find_spec as find_seed_spec
+        from theseus.grader import results as res
+        from theseus.load.spec import find_spec as find_load_spec
+
+        doc = self._record(n, commit, deploy, errors, extra, static, agent_res)
+        evidence = res.evidence_problems(
+            doc, log.entries,
+            require_seed=not cfg.no_seed and find_seed_spec(st.dir) is not None,
+            require_load=not cfg.no_load and find_load_spec(st.dir) is not None,
+        )
+        fallbacks = getattr(steps, "fallbacks", None) or []
+        evidence.extend(f"fallback: {item}" for item in fallbacks)
+        if doc["verdict"] == "pass" and evidence:
+            doc["verdict"] = "error"
+        res.validate(doc)
+        res.write(doc, self.results)
+        if checkpoint is not None and doc["verdict"] == "pass" and self._all_reference_upto(n):
+            metadata = checkpoint / "checkpoint.json"
+            checkpoint_meta = json.loads(metadata.read_text())
+            checkpoint_meta["inputs"] = self.meta.get("inputs")
+            checkpoint_meta["evidence_validated"] = bool(self.meta.get("official") and checkpoint_meta["inputs"])
+            metadata.write_text(json.dumps(checkpoint_meta, indent=2) + "\n")
+            self._cache_reference(n, checkpoint, verified=checkpoint_meta["evidence_validated"])
+        log.save({"fallbacks": fallbacks, "verdict": doc["verdict"], "grader_errors": errors,
+                  "evidence_errors": evidence, "submission_image_id": image_id if built else None})
         return doc
 
     # ------------------------------------------------------------------ results
@@ -592,8 +630,6 @@ class Orchestrator:
             s.setdefault("failures", []).append({"id": f"{nn(n)}.persistence.ledger_write", "kind": "assertion",
                                                  "message": str(extra["persistence_failed"])[:500]})
         doc["verdict"] = stage_verdict(doc, errors)
-        res.validate(doc)
-        res.write(doc, self.results)
         return doc
 
     # ------------------------------------------------------------------ checkpoints
@@ -612,8 +648,6 @@ class Orchestrator:
         meta = {"stage": n, "run": self.cfg.run_id, "image": self.prod_image, "seeded": not self.cfg.no_seed,
                 "loaded": not self.cfg.no_load, "ts": time.time()}
         (dst / "checkpoint.json").write_text(json.dumps(meta, indent=2) + "\n")
-        if self.cfg.agent == "reference" and self._all_reference_upto(n):
-            self._cache_reference(n, dst)
         return dst
 
     def _all_reference_upto(self, n: int) -> bool:
@@ -626,9 +660,11 @@ class Orchestrator:
     def ref_cache_root(self) -> Path:
         return self.runs_root / "_refcheckpoints" / self.pack.id
 
-    def _cache_reference(self, n: int, src: Path) -> None:
+    def _cache_reference(self, n: int, src: Path, *, verified: bool) -> None:
         dst = self.ref_cache_root() / f"{nn(n)}-{self.ref_digest(n)}" / ("seeded" if not self.cfg.no_seed else
                                                                          "unseeded")
+        if not verified and (_read_json(dst / "checkpoint.json") or {}).get("evidence_validated"):
+            return
         tmp = dst.with_name(dst.name + ".partial")
         shutil.rmtree(tmp, ignore_errors=True)
         shutil.copytree(src, tmp)
@@ -683,7 +719,16 @@ class Orchestrator:
         shutil.copy2(ck / "ledger.jsonl", self.ledger)
         if (ck / "seed_state.json").exists():
             shutil.copy2(ck / "seed_state.json", self.steps.stack_dir(self.prod) / "seed_state.json")
-        self.meta["fork_base"] = {"stage": base, "checkpoint": str(ck), "image": image}
+        checkpoint_meta = _read_json(ck / "checkpoint.json") or {}
+        verified_base = (
+            checkpoint_meta.get("evidence_validated") is True
+            and checkpoint_meta.get("inputs") == self.meta["inputs"]
+            and checkpoint_meta.get("seeded") is True and checkpoint_meta.get("loaded") is True
+        )
+        if not verified_base:
+            self.meta["official"] = False
+        self.meta["fork_base"] = {"stage": base, "checkpoint": str(ck), "image": image,
+                                  "evidence_verified": verified_base}
         self._save_meta()
 
 
