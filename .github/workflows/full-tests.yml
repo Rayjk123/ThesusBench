@@ -34,7 +34,6 @@ jobs:
           uv --version | awk '$1 == "uv" && $2 == "0.13.9" { matched = 1 } END { exit !matched }'
           docker info --format '{{.ServerVersion}}'
           docker compose version
-          rg --version
       - run: uv sync --locked --all-extras --python 3.12
       - name: Run pytest with Docker enabled
         run: uv run --locked --python 3.12 pytest -q -ra
