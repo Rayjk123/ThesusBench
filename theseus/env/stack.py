@@ -168,10 +168,14 @@ def reload_proxies(stack: str) -> None:
 def _start_control_api(spec: C.StackSpec) -> None:
     sd = stack_dir(spec.stack)
     _stop_control_api(spec.stack)
+    args = [sys.executable, "-m", "theseus.control_api", "--stack", spec.stack,
+            "--port", str(spec.control_api_port)]
+    if (sock := C.control_socket(sd)) is not None:
+        sock.unlink(missing_ok=True)
+        args.extend(["--unix-socket", str(sock)])
     log = open(sd / "control_api.log", "a")
     p = subprocess.Popen(
-        [sys.executable, "-m", "theseus.control_api", "--stack", spec.stack,
-         "--port", str(spec.control_api_port)],
+        args,
         stdout=log, stderr=subprocess.STDOUT, start_new_session=True, cwd=str(ROOT),
         env={**os.environ, "THESEUS_RUNS_DIR": str(runs_dir())},
     )

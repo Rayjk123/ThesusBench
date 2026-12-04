@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import secrets
 import socket
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -99,6 +100,10 @@ def _gw_port(name: str) -> int:
     return 9000 + int(name.split("-")[1])  # app-N
 
 
+def control_socket(stack_dir: Path) -> Path | None:
+    return stack_dir / "conf" / "control" / "control.sock" if sys.platform == "linux" else None
+
+
 def gateway_conf(spec: StackSpec) -> str:
     """nginx.conf template for the gateway; __PUB_IP__/__INT_IP__ are filled at start."""
     ups, servers = [], []
@@ -113,12 +118,16 @@ def gateway_conf(spec: StackSpec) -> str:
                        f"proxy_connect_timeout 2s; proxy_timeout 1h; }}")
     ctl = ""
     if spec.control_api_port:
+        # Native Linux containers cannot reach a host service bound to loopback.
+        upstream = "http://unix:/run/theseus-control/control.sock:" if sys.platform == "linux" else (
+            f"http://host.docker.internal:{spec.control_api_port}"
+        )
         ctl = f"""
         server {{
             listen __INT_IP__:{E.CONTROL_API_PORT};
             client_max_body_size 1m;
             location / {{
-                proxy_pass http://host.docker.internal:{spec.control_api_port};
+                proxy_pass {upstream};
                 proxy_read_timeout 1200s;
                 proxy_set_header X-Theseus-Stack {spec.stack};
                 proxy_set_header X-Real-IP $remote_addr;
@@ -299,8 +308,10 @@ def compose_dict(spec: StackSpec, conf_dir: Path) -> dict:
         "labels": {"theseus.role": "gateway"},
     }
     if spec.control_api_port:
-        # Docker Desktop provides host.docker.internal itself; on Linux this maps it.
-        services["gateway"]["extra_hosts"] = ["host.docker.internal:host-gateway"]
+        if (sock := control_socket(conf_dir.parent)) is not None:
+            services["gateway"]["volumes"].append(f"{sock.parent}:/run/theseus-control:ro")
+        else:
+            services["gateway"]["extra_hosts"] = ["host.docker.internal:host-gateway"]
     return {
         "name": spec.stack,
         "services": services,
@@ -322,6 +333,8 @@ def write_lb_conf(spec: StackSpec, stack_dir: Path, drained: frozenset[str] = fr
 def write(spec: StackSpec, stack_dir: Path) -> Path:
     conf_dir = stack_dir / "conf"
     conf_dir.mkdir(parents=True, exist_ok=True)
+    if spec.control_api_port and (sock := control_socket(stack_dir)) is not None:
+        sock.parent.mkdir(exist_ok=True)
     (conf_dir / "lb.conf").write_text(lb_conf(spec))
     (conf_dir / "gateway.conf.tmpl").write_text(gateway_conf(spec))
     (conf_dir / "gateway-entrypoint.sh").write_text(GATEWAY_ENTRYPOINT)

@@ -1,15 +1,22 @@
 name: Full test suite
 
 on:
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: full-tests-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   pytest:
-    if: github.ref == 'refs/heads/main'
-    runs-on: [self-hosted, macOS, theseus-release]
+    name: Docker pytest
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
+    runs-on: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-24.04"]' || '["self-hosted", "macOS", "theseus-release"]') }}
     timeout-minutes: 120
     env:
       THESEUS_DOCKER_TESTS: '1'
@@ -19,12 +26,16 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+      - name: Install uv on the hosted runner
+        if: github.event_name == 'pull_request'
+        run: pipx install uv==0.13.9
       - name: Check runner
         run: |
           uv --version | awk '$1 == "uv" && $2 == "0.13.9" { matched = 1 } END { exit !matched }'
           docker info --format '{{.ServerVersion}}'
           docker compose version
-          rg --version
       - run: uv sync --locked --all-extras --python 3.12
-      - name: Run pytest with Docker enabled
-        run: uv run --locked --python 3.12 pytest -q -ra
+      - name: Run agent integration tests
+        run: uv run --locked --python 3.12 pytest -q -ra tests/run/test_r6_docker.py
+      - name: Run the rest of pytest with Docker enabled
+        run: uv run --locked --python 3.12 pytest -q -ra --ignore=tests/run/test_r6_docker.py
