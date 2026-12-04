@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -79,8 +80,14 @@ def start(name: str, agent_network: str, profile: dict[str, Any], cred: Credenti
         env["BUDGET_TOKENS"] = str(int(budget_tokens))
     if budget_usd is not None:
         env["BUDGET_USD"] = str(float(budget_usd))
+    uid = PROXY_UID
+    user_args = []
+    if sys.platform == "linux" and os.geteuid() != 0:
+        # Native bind mounts keep host ownership. Let the unprivileged proxy write the meter.
+        uid = os.geteuid()
+        user_args = ["--user", f"{uid}:{os.getegid()}"]
     args = ["create", "--name", name, "--network", egress, "--label", "theseus.role=model-proxy",
-            "--tmpfs", f"/run/theseus-cred:rw,size=64k,mode=0700,uid={PROXY_UID}",
+            *user_args, "--tmpfs", f"/run/theseus-cred:rw,size=64k,mode=0700,uid={uid}",
             "-v", f"{out_dir}:/out", "--cpus", "1", "--memory", "256m", "--pids-limit", "256",
             "--security-opt", "no-new-privileges", "--cap-drop", "ALL", "--read-only", "--tmpfs", "/tmp"]
     for k, v in env.items():

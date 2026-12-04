@@ -49,12 +49,16 @@ def env(tmp_path_factory):
     out = tmp / "agent"
     h = proxyctl.start(f"{tag}-proxy", net, profile, cred, out, budget_tokens=4000, upstream=upstream,
                        extra_networks=extra)
-    img = images.ensure_agent_image(profile)
-    yield {"tag": tag, "net": net, "cred": cred, "proxy": h, "out": out, "img": img, "profile": profile, "tmp": tmp}
-    proxyctl.stop(h)
-    d.run(["rm", "-f", f"{tag}-fake", f"{tag}-agent"], check=False)
-    d.run(["network", "rm", net], check=False)
-    d.run(["network", "rm", upnet], check=False)
+    try:
+        d.run(["exec", h.container, "test", "-w", "/out"])
+        img = images.ensure_agent_image(profile)
+        yield {"tag": tag, "net": net, "cred": cred, "proxy": h, "out": out, "img": img,
+               "profile": profile, "tmp": tmp}
+    finally:
+        proxyctl.stop(h)
+        d.run(["rm", "-f", f"{tag}-fake", f"{tag}-agent"], check=False)
+        d.run(["network", "rm", net], check=False)
+        d.run(["network", "rm", upnet], check=False)
 
 
 def _agent(env, script: str, timeout: float = 120) -> subprocess.CompletedProcess:
