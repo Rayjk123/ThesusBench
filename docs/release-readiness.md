@@ -25,10 +25,13 @@ inform the quickstart. [Terminal-Bench submission guide](https://github.com/harb
 
 ## CI and release evidence
 
-Pull requests run the lockfile-backed non-Docker suite on GitHub-hosted runners. Two manual
-workflows run on `main` on a trusted macOS Docker runner labeled `theseus-release`. **Full
-test suite** runs pytest with the Docker environment, load, fault, and agent integration tests
-enabled. Agent integration tests use a fake model endpoint. **Release validation** runs the
+Pull requests targeting `main` run the fast non-Docker checks and **Full test suite** on
+GitHub-hosted Ubuntu runners. The full suite enables Docker environment, load, fault, and
+agent integration tests. Agent tests use a fake model endpoint. The Docker Desktop-specific
+bridge control test skips when that platform behavior is unavailable.
+
+**Full test suite** and **Release validation** can also be dispatched manually on `main`
+using a trusted macOS Docker runner labeled `theseus-release`. **Release validation** runs the
 full reference prefix three times and performs mutant and clean-stack repeat checks. It
 uploads reports and per-stage aggregate evidence.
 
