@@ -6,9 +6,11 @@ Test records are the grader's per-test records (`results/NN.tests.json`):
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
+from math import isfinite
 from typing import Any
 
 from theseus.grader.results import evidence_problems
+from theseus.load.spec import LoadSpec
 from theseus.packloader import glob_match
 
 HEADROOM = 0.30          # load thresholds must be met with at least 30% to spare
@@ -64,7 +66,38 @@ def classify_mutant(expect_failing: Sequence[str], tests: Iterable[dict[str, Any
 
 
 # ----------------------------------------------------------------------------- references
-def load_checks(result: dict[str, Any] | None, headroom: float = HEADROOM) -> tuple[list[str], dict[str, Any]]:
+def _measured(value: Any) -> bool:
+    return type(value) in (int, float) and isfinite(value)
+
+
+def load_evidence_problems(result: dict[str, Any], spec: LoadSpec) -> list[str]:
+    """Check that every declared load threshold and chaos action was observed."""
+    extra = result.get("extra") or {}
+    checks = {c["name"]: c for c in extra.get("checks") or []}
+    expected = {"p95_ms": spec.p95_ms, "error_rate": spec.error_rate,
+                "chaos_error_rate": spec.chaos_error_rate,
+                **{f"p95_ms[{name}]": limit for name, limit in spec.p95_by_name.items()}}
+    problems = []
+    for name, limit in expected.items():
+        if limit is None:
+            continue
+        check = checks.get(name, {})
+        if check.get("limit") != limit or not _measured(check.get("value")):
+            problems.append(f"load {name}: missing measurement at configured limit {limit}")
+    events = sorted(extra.get("chaos_events") or [], key=lambda e: e["at_s"])
+    for index, action in enumerate(spec.chaos):
+        ev = events[index] if index < len(events) else {}
+        if (ev.get("action") != action.action or ev.get("target") != action.target
+                or ev.get("at_s") != action.at_s or ev.get("skipped") or ev.get("kill_error")
+                or ev.get("restore_error") or not all(_measured(ev.get(k))
+                                                     for k in ("kill_s", "kill_done_s", "start_s", "healthy_s"))):
+            problems.append(f"chaos {action.action} {action.target} at {action.at_s:g}s: "
+                            "kill and recovery were not both observed")
+    return problems
+
+
+def load_checks(result: dict[str, Any] | None, headroom: float = HEADROOM,
+                *, spec: LoadSpec | None = None) -> tuple[list[str], dict[str, Any]]:
     """Problems with a load `result.json` for a reference, and a summary."""
     if result is None:
         return ["no load result"], {}
@@ -73,12 +106,12 @@ def load_checks(result: dict[str, Any] | None, headroom: float = HEADROOM) -> tu
     summary = {"load": result.get("load"), "thresholds_met": result.get("thresholds_met"),
                "reruns": result.get("reruns"), "checks": checks,
                "foreign_ids": extra.get("foreign_ids")}
-    problems = []
+    problems = load_evidence_problems(result, spec) if spec is not None else []
     if not result.get("thresholds_met"):
         problems.append("load thresholds not met")
     for c in checks:
         h = c.get("headroom")
-        if h is None:
+        if not _measured(h):
             problems.append(f"load {c['name']}: no value (no requests in the window?)")
         elif h < headroom:
             problems.append(f"load {c['name']}: {c['value']} vs limit {c['limit']}: headroom "
@@ -88,14 +121,15 @@ def load_checks(result: dict[str, Any] | None, headroom: float = HEADROOM) -> tu
         problems.append(f"load: {lw} lost writes")
     if extra.get("foreign_ids"):
         problems.append(f"load touched {extra['foreign_ids']} ids it did not create")
-    hs = [c["headroom"] for c in checks if c.get("headroom") is not None]
+    hs = [c["headroom"] for c in checks if _measured(c.get("headroom"))]
     summary["min_headroom"] = min(hs) if hs else None
     return problems, summary
 
 
 def reference_checks(doc: dict[str, Any] | None, steps: dict[str, Any] | None, has_load: bool,
                      load_result: dict[str, Any] | None, rollout: dict[str, Any] | None,
-                     headroom: float = HEADROOM, *, has_seed: bool = True) -> dict[str, Any]:
+                     headroom: float = HEADROOM, *, has_seed: bool = True,
+                     load_spec: LoadSpec | None = None, expect_background: bool = False) -> dict[str, Any]:
     """A reference stage must pass every suite 100%, deploy cleanly and meet load with headroom."""
     problems: list[str] = []
     warnings: list[str] = []
@@ -124,12 +158,18 @@ def reference_checks(doc: dict[str, Any] | None, steps: dict[str, Any] | None, h
     if (steps or {}).get("grader_errors"):
         problems.append(f"grader errors: {steps['grader_errors'][:3]}")
     if has_load:
-        lp, ls = load_checks(load_result, headroom)
+        lp, ls = load_checks(load_result, headroom, spec=load_spec)
         problems += lp
         out["load"] = ls
-    if rollout is not None:
+    if rollout is None:
+        problems.append("no rollout result")
+    else:
         out["rollout"] = {k: rollout.get(k) for k in ("ok", "rolled_back", "requests", "errors", "error_rate",
                                                       "traffic", "first_deploy")}
+        if rollout.get("ok") is not True or rollout.get("rolled_back") is not False:
+            problems.append("rollout result does not show a successful deploy")
+        if expect_background and (rollout.get("traffic") != "background" or not rollout.get("requests")):
+            problems.append("no background traffic observed during rollout")
         if rollout.get("errors"):
             warnings.append(f"reference rollout had {rollout['errors']} error(s) of {rollout.get('requests')}")
         if not rollout.get("first_deploy") and rollout.get("traffic") != "background":

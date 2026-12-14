@@ -39,6 +39,12 @@ class H(BaseHTTPRequestHandler):
             return self._send(200, {"version": VERSION})
         return self._send(404, {"error": "not found"})
 
+    def do_POST(self):
+        if self.path == "/close-without-response":
+            self.close_connection = True
+            return
+        return self._send(404, {"error": "not found"})
+
     def log_message(self, fmt, *args):
         print("%s %s" % (self.address_string(), fmt % args), flush=True)
 

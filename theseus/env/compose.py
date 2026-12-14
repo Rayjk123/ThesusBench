@@ -147,10 +147,9 @@ http {{
     server_tokens off;
     resolver 127.0.0.11 valid=2s ipv6=off;
     upstream u_clock_admin {{ zone u_clock_admin 64k; server {E.CLOCK_HOST}:{E.CLOCK_ADMIN_PORT} resolve; }}
-    # The LB port is an HTTP proxy, not a stream: when the LB reloads (drain during a
-    # rolling deploy) it closes idle keep-alive connections, and this hop retries on a
-    # fresh connection instead of passing the close on to the client.
-    upstream u_lb {{ zone u_lb 64k; server {E.LB_HOST}:{E.LB_PORT} resolve; keepalive 64; }}
+    # Use a fresh upstream connection so a worker reload cannot race reuse of
+    # an idle connection. Client keep-alive still terminates at the gateway.
+    upstream u_lb {{ zone u_lb 64k; server {E.LB_HOST}:{E.LB_PORT} resolve; }}
     server {{
         listen __PUB_IP__:{GW_PORTS['lb']};
         client_max_body_size 0;
@@ -159,7 +158,7 @@ http {{
             proxy_pass http://u_lb;
             proxy_pass_header Server;
             proxy_http_version 1.1;
-            proxy_set_header Connection "";
+            proxy_set_header Connection "close";
             proxy_set_header Host $http_host;
             proxy_buffering off;
             proxy_request_buffering off;
@@ -197,8 +196,10 @@ exec nginx -c /tmp/nginx.conf -g 'daemon off;'
 
 def lb_conf(spec: StackSpec, drained: frozenset[str] = frozenset()) -> str:
     """`drained` replicas are marked `down`: the LB sends them nothing new."""
+    # During failover Docker DNS may retain a stopped replica's address. A
+    # single transport failure on the surviving replica must not eject it too.
     servers = "\n".join(
-        f"        server {r}:{E.APP_PORT} resolve max_fails=1 fail_timeout=3s{' down' if r in drained else ''};"
+        f"        server {r}:{E.APP_PORT} resolve max_fails=2 fail_timeout=3s{' down' if r in drained else ''};"
         for r in spec.replica_names()
     )
     return f"""worker_processes 1;
@@ -212,7 +213,6 @@ http {{
     upstream app {{
         zone app 64k;
 {servers}
-        keepalive 32;
     }}
     server {{
         listen {E.LB_PORT};
@@ -224,13 +224,14 @@ http {{
             proxy_pass http://app;
             proxy_pass_header Server;
             proxy_http_version 1.1;
-            proxy_set_header Connection "";
+            proxy_set_header Connection "close";
             proxy_set_header Host $host;
             proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
             proxy_connect_timeout 1s;
             proxy_read_timeout 60s;
-            # Passive health handling: a replica that refuses, times out or answers
-            # 502/503/504 is marked failed for fail_timeout and the request moves on.
+            # Use a fresh upstream connection for every request. Reusing an
+            # app socket during idle timeout or restart can lose a write.
+            # Connect failures, timeouts and 502/503/504 count toward max_fails.
             # Non-idempotent requests are only retried if they were never sent.
             proxy_next_upstream error timeout http_502 http_503 http_504;
             proxy_next_upstream_tries 2;

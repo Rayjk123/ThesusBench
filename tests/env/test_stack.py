@@ -2,6 +2,7 @@
 import json
 import time
 
+import httpx
 import pytest
 
 from theseus.env import api
@@ -80,6 +81,19 @@ def test_kill_and_start_replica(stack):
     # Passive health handling: the LB retried on app-2; allow at most one blip.
     assert len(h.errors()) <= 1, h.errors()
     assert len(h.results) > 20
+
+
+def test_one_transport_failure_keeps_surviving_replica_available(stack):
+    spec = s.load_spec(stack)
+    lb = api.endpoints(stack)["lb"]
+    s.drain(stack, spec, "app-1")
+    try:
+        with httpx.Client(base_url=lb) as client:
+            assert client.get("/whoami").json()["replica"] == "app-2"
+            assert client.post("/close-without-response").status_code == 502
+            assert client.get("/whoami").json()["replica"] == "app-2"
+    finally:
+        s.undrain(stack, spec)
 
 
 def test_restart_all_keeps_data(stack):

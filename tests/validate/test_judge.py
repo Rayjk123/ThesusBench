@@ -1,9 +1,11 @@
 """validate-pack's pure checks (no Docker)."""
+from pathlib import Path
+
+from theseus.load.spec import find_spec
+from theseus.packloader import load_pack
 from theseus.validate import judge
 from theseus.validate.report import text
 from theseus.validate.runner import _flake_report, _judge_mutant, summarize
-from theseus.packloader import load_pack
-from pathlib import Path
 
 PACK = Path(__file__).resolve().parents[2] / "packs" / "twitter"
 
@@ -69,13 +71,33 @@ def test_reference_checks():
              "persistence", "seed", "load", "static", "checkpoint")
     steps = {"steps": [{"step": i, "name": name, "status": "ok"} for i, name in enumerate(names, 1)],
              "grader_errors": []}
-    r = judge.reference_checks(_doc(), steps, True, _load(), {"ok": True, "errors": 0, "requests": 100,
-                                                               "traffic": "background"})
+    rollout = {"ok": True, "rolled_back": False, "errors": 0, "requests": 100, "traffic": "background"}
+    r = judge.reference_checks(_doc(), steps, True, _load(), rollout, expect_background=True)
     assert r["ok"], r
+    r = judge.reference_checks(_doc(), steps, True, _load(), None)
+    assert not r["ok"] and "no rollout result" in r["problems"]
+    r = judge.reference_checks(_doc(), steps, True, _load(), {**rollout, "requests": 0}, expect_background=True)
+    assert not r["ok"] and "no background traffic observed during rollout" in r["problems"]
     r = judge.reference_checks(_doc(1), steps, True, _load(), None)
     assert not r["ok"] and any("feature: 1 failed" in p for p in r["problems"])
     steps["steps"][9]["status"] = "skipped"
     assert not judge.reference_checks(_doc(), steps, True, _load(), None)["ok"]
+
+
+def test_configured_chaos_needs_threshold_measurement_and_successful_recovery():
+    spec = find_spec(load_pack(PACK).stage(1).dir)
+    assert spec is not None
+    result = _load()
+    result["extra"]["checks"][0]["limit"] = spec.p95_ms
+    problems = judge.load_evidence_problems(result, spec)
+    assert len(problems) == 2 and "chaos_error_rate" in problems[0]
+    result["extra"]["checks"].append({"name": "chaos_error_rate", "limit": spec.chaos_error_rate, "value": 0.0})
+    event = {"action": "kill_replica", "target": "app-1", "at_s": 60,
+             "kill_s": 60, "kill_done_s": 61, "start_s": 80, "healthy_s": 81}
+    result["extra"]["chaos_events"] = [event]
+    assert judge.load_evidence_problems(result, spec) == []
+    event["kill_error"] = "Docker kill failed"
+    assert any("kill and recovery" in problem for problem in judge.load_evidence_problems(result, spec))
 
 
 def test_flakes():

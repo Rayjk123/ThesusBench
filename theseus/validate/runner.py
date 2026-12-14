@@ -168,16 +168,31 @@ def reference_run(ctx: Ctx, rid: str) -> Path:
 
 def judge_reference(ctx: Ctx, run_dir: Path) -> list[dict[str, Any]]:
     from theseus.data.seed import find_spec as find_seed_spec
+    from theseus.load.spec import find_spec as find_load_spec
 
     pack = load_pack(ctx.cfg.pack)
+    metadata = _read(run_dir / "run.json") or {}
+    prior_stages = set(metadata.get("stages") or ()) | {metadata.get("from") - 1 if metadata.get("from") else 0}
     out = []
     for n in ctx.cfg.stages:
         st = pack.stage(n)
         sdir = run_dir / "stages" / nn(n)
-        has_load = (st.dir / "load" / "load.yaml").exists()
-        r = judge.reference_checks(_read(run_dir / "results" / f"{nn(n)}.json"), _read(sdir / "steps.json"),
-                                   has_load, _read(sdir / "load" / "result.json"), _read(sdir / "rollout.json"),
-                                   ctx.cfg.headroom, has_seed=find_seed_spec(st.dir) is not None)
+        spec = find_load_spec(st.dir)
+        doc = _read(run_dir / "results" / f"{nn(n)}.json")
+        steps = _read(sdir / "steps.json")
+        r = judge.reference_checks(
+            doc, steps, spec is not None, _read(sdir / "load" / "result.json"), _read(sdir / "rollout.json"),
+            ctx.cfg.headroom, has_seed=find_seed_spec(st.dir) is not None, load_spec=spec,
+            expect_background=n > 1 and n - 1 in prior_stages and
+            (pack.stage(n - 1).dir / "load" / "load.yaml").is_file(),
+        )
+        checkpoint = _read(run_dir / "checkpoints" / nn(n) / "checkpoint.json") or {}
+        if (checkpoint.get("stage") != n or checkpoint.get("run") != metadata.get("run")
+                or not checkpoint.get("image")):
+            r["problems"].append("missing or mismatched checkpoint metadata")
+        if not (doc or {}).get("commit") or not (steps or {}).get("submission_image_id"):
+            r["problems"].append("missing submission commit or image digest")
+        r["ok"] = not r["problems"]
         r["stage"] = n
         out.append(r)
     return out
@@ -276,8 +291,14 @@ def mutant_image(ctx: Ctx, m: Mutant, d: Path) -> str:
 
 def load_mutant_job(ctx: Ctx, m: Mutant) -> dict[str, Any]:
     """`caught_by: load`: seed a production stack to the stage's target and run its load."""
+    from theseus.load.spec import find_spec
+
     n = int(m.base)
     pack = load_pack(ctx.cfg.pack)
+    stage = pack.stage(n).dir
+    spec = find_spec(stage)
+    if spec is None:
+        return {"caught": False, "error": "stage has no load.yaml"}
     d = ctx.out / "mutants" / f"{m.name}.load"
     d.mkdir(parents=True, exist_ok=True)
     tag = mutant_image(ctx, m, d)
@@ -286,14 +307,17 @@ def load_mutant_job(ctx: Ctx, m: Mutant) -> dict[str, Any]:
         _up(ctx, stack, tag, "production")
         # This stack starts on the mutant's own API version. Earlier seed writers
         # may use endpoints or authentication rules that have since been retired.
-        seeded = ctx.steps.seed(stack, pack.stage(n).dir, d / "seed")
+        seeded = ctx.steps.seed(stack, stage, d / "seed")
         busy = running_projects()
-        r = ctx.steps.load(stack, pack.stage(n).dir, d / "load")
+        r = ctx.steps.load(stack, stage, d / "load")
         busy = sorted(set(busy) | set(running_projects()))
     finally:
         _down(ctx, stack)
     if r is None:
-        return {"caught": False, "note": "stage has no load.yaml"}
+        return {"caught": False, "error": "stage has no load result"}
+    problems = judge.load_evidence_problems({"extra": r.extra}, spec)
+    if problems:
+        return {"caught": False, "error": "; ".join(problems)}
     caught = (not r.thresholds_met) or r.lost_writes > 0
     return {"caught": caught, "thresholds_met": r.thresholds_met, "load": r.as_results(),
             "checks": (r.extra or {}).get("checks"), "seed_total": seeded.total if seeded else None,
@@ -341,6 +365,9 @@ def rollout_mutant_job(ctx: Ctx, m: Mutant, run_dir: Path | None) -> dict[str, A
             persistence = _rollout_persistence(ctx, n, stack, ck, info["ledger_records"], d)
     finally:
         _down(ctx, stack)
+    if info.get("traffic") != "background" or not r.requests or (persistence or {}).get("grader_errors"):
+        return {"caught": False, "error": "rollout or persistence evidence incomplete",
+                "traffic": info.get("traffic"), "requests": r.requests, "persistence": persistence}
     p_failed = (persistence or {}).get("failed", 0)
     caught = r.errors > 0 or r.rolled_back or not r.ok or p_failed > 0
     return {"caught": caught, "ok": r.ok, "rolled_back": r.rolled_back, "requests": r.requests,
@@ -359,7 +386,7 @@ def _rollout_persistence(ctx: Ctx, n: int, stack: str, ck: Path, records: list[d
     o = _grade(ctx, n, ep, d / "results", ["persistence"], "rollout-mutant", d / "grade-persistence",
                ledger=ledger, empty=False)
     tests = _tests(d / "results", n)
-    failed = [t["id"] for t in tests if t["outcome"] == "failed"]
+    failed = [t["id"] for t in tests if t["outcome"] == "failed" and t.get("kind") in ("assertion", "contract")]
     return {"rollout_records": len(records), "checked": len(tests), "failed": len(failed),
             "failed_sample": failed[:10], "grader_errors": o.errors}
 
@@ -370,9 +397,20 @@ def validate_pack(cfg: ValidateConfig, steps: Steps | None = None) -> dict[str, 
     from theseus.validate.report import write_reports
 
     pack = load_pack(cfg.pack)
+    if cfg.repeat < 1 or cfg.jobs < 1:
+        raise ValueError("repeat and jobs must be positive")
+    muts = [m for m in pack.mutants() if int(m.base) in cfg.stages and (not cfg.mutants or m.name in cfg.mutants)]
+    if cfg.mutants:
+        missing = set(cfg.mutants) - {m.name for m in muts}
+        if missing:
+            raise ValueError(f"mutants unavailable for selected stages: {', '.join(sorted(missing))}")
+    if cfg.skip_mutants:
+        muts = []
+    if cfg.reference_run is None and cfg.skip_reference and cfg.repeat == 1 and not muts:
+        raise ValueError("no validation checks selected")
     cfg.run_id = cfg.run_id or f"vp-{time.strftime('%m%d-%H%M%S')}"
     out = Path(cfg.out or runs_dir() / cfg.run_id / "validate").resolve()
-    out.mkdir(parents=True, exist_ok=True)
+    out.mkdir(parents=True, exist_ok=False)
     logf = open(out / "validate.log", "a", buffering=1)
 
     def log(msg: str) -> None:
@@ -419,7 +457,9 @@ def validate_pack(cfg: ValidateConfig, steps: Steps | None = None) -> dict[str, 
 
             metadata = _read(run_dir / "run.json") or {}
             report["reference_inputs"] = metadata.get("inputs")
-            if (metadata.get("agent") != "reference" or not metadata.get("finished") or metadata.get("interrupted")
+            if (metadata.get("agent") != "reference" or metadata.get("pack") != pack.id
+                    or not set(cfg.stages).issubset(metadata.get("stages") or [])
+                    or not metadata.get("finished") or metadata.get("interrupted")
                     or metadata.get("inputs") != inputs(pack.root) or metadata.get("seed") != cfg.seed):
                 report["errors"].append({
                     "job": "reference provenance",
@@ -431,9 +471,6 @@ def validate_pack(cfg: ValidateConfig, steps: Steps | None = None) -> dict[str, 
         write_reports(report, out)
 
         # --- 2 + 3 in one pool of `jobs` stacks
-        muts = [m for m in pack.mutants() if int(m.base) in cfg.stages and (not cfg.mutants or m.name in cfg.mutants)]
-        if cfg.skip_mutants:
-            muts = []
         futures = {}
         flake_runs: dict[int, list[dict[str, Any]]] = {n: [] for n in cfg.stages}
         if run_dir is not None and cfg.repeat > 1:
@@ -538,9 +575,10 @@ def _judge_mutant(m: Mutant, res: dict[str, Any] | None, extra: dict[str, Any] |
         out[m.caught_by] = extra
         if extra is None or extra.get("error"):
             out["verdict"] = "error"
-    if res.get("grader_errors"):
+    grader_errors = (res.get("grader_errors") or []) + ((res.get("persistence") or {}).get("grader_errors") or [])
+    if grader_errors:
         out["verdict"] = "error"
-        out["warnings"] = out["warnings"] + [f"grader errors: {res['grader_errors'][:3]}"]
+        out["warnings"] = out["warnings"] + [f"grader errors: {grader_errors[:3]}"]
     return out
 
 
