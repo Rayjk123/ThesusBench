@@ -1,0 +1,83 @@
+# Model comparisons
+
+Use the validated Twitter Stages 1–5 release checkout and a dedicated runner. A trial starts
+with a fresh candidate repository and production stack. Each subsequent stage inherits
+the candidate's own code and persisted data. Prior tickets remain available in the
+candidate's Git history. The scoring unit is the entire trajectory. The horizon is the
+last stage in its consecutive passing prefix. Public practice tasks have known solutions
+and should be identified as public practice in any report.
+
+## Plan a comparison
+
+Choose exact provider snapshots with confirmed API access and list at least three ledger
+seeds. Every system receives the same seeds and per-stage budgets. A system is a model
+snapshot and a pinned coding scaffold. If two systems use different scaffolds, differences
+in performance include the effect of those scaffolds. The plan records the clean checkout,
+pack and harness fingerprints, runtime, scaffold installs, budget, and the stage lifecycle.
+Schedule order rotates across seeds.
+
+```bash
+uv run --locked theseus compare plan twitter-release-models \
+  --system "sol=codex:${SOL_SNAPSHOT}" \
+  --system "baseline=codex:${BASELINE_SNAPSHOT}" \
+  --seed 101 --seed 102 --seed 103 \
+  --runner-class "Dedicated macOS Docker Desktop runner" \
+  --minutes 20 --usd 0.70 --tokens 100000
+uv run --locked theseus compare run twitter-release-models
+```
+
+Set `SOL_SNAPSHOT` and `BASELINE_SNAPSHOT` to the confirmed provider IDs. If the provider
+returns a different immutable ID for a request ID, declare both with
+`ID=PROFILE:REQUEST_MODEL:RESPONSE_SNAPSHOT`. An alias that changes over time gives weaker
+reproduction evidence even if the provider echoes the alias. The second command prints
+the planned schedule.
+
+With an API credential configured for each system, add `--execute` to dispatch the
+schedule. It runs sequentially, checks all credentials before the first trial, and writes
+one receipt per started slot. Codex access through ChatGPT sign-in uses a separate backend
+from the instrumented Codex API profile. Stage budgets stop subsequent requests after
+reported consumption crosses a limit. With the example's six five-stage runs, the nominal
+stage budget sums to $21. An in-flight response can push costs above that sum. Provider
+spend-limit enforcement can also lag. Do not launch a study that requires a strict total
+ceiling until the permitted spend can be guaranteed. [OpenAI spend limits](https://help.openai.com/en/articles/9186755-managing-projects-in-the-api-platform)
+
+```bash
+uv run --locked theseus compare report twitter-release-models
+```
+
+The report lists every planned slot, verdict sequence, last verified prefix, model and
+meter evidence, and the median horizon and stage survival counts per system. It preserves
+invalid and pending attempts. IDs returned by the provider must match the declared
+snapshot. The report also verifies the agent and proxy images, runtime, budget,
+checkpoints, and rollout/load evidence. A load threshold miss is recorded separately
+under the current benchmark's performance policy. A failed build, startup, or rollout
+without decisive behavioral evidence needs attribution review. Review a nonzero exit
+or partial report before making a comparison claim. Report the exact per-trajectory outcomes
+and avoid broad ranking claims from three seeds. For an interrupted study, the runner
+preserves the original attempt receipt even after the operator starts remaining slots.
+Keep the plan, report, and run receipts with the release evidence. Raw agent transcripts,
+checkpoint data, and Docker logs belong in the restricted run directory.
+
+## Local Ollama diagnostics
+
+On Docker Desktop with Ollama listening locally on `127.0.0.1:11434`, use installed model
+tags. Both commands use the pinned Codex CLI through the sandbox proxy. The proxy
+forwards only Responses requests for the selected local model. Each stage records the
+model manifest digest and Ollama server version alongside measured token usage. These
+runs are unofficial and should be reported as local diagnostics. Run one at a time,
+after the release evidence run has finished. [Ollama Responses compatibility](https://docs.ollama.com/api/openai-compatibility)
+
+```bash
+uv run --locked theseus agent check ollama --model qwen3-coder:30b
+uv run --locked theseus agent check ollama --model devstral:24b
+uv run --locked theseus run twitter --stages 1 --agent ollama \
+  --model qwen3-coder:30b --run-id diag-qwen-s1 --minutes 20 --usd 0 --tokens 100000
+uv run --locked theseus run twitter --stages 1 --agent ollama \
+  --model devstral:24b --run-id diag-devstral-s1 --minutes 20 --usd 0 --tokens 100000
+```
+
+After both profiles pass the provider check, use `--stages 1-5` and fresh IDs for
+continuous diagnostics. Ollama's Responses implementation supports a subset of the
+OpenAI API, so a CLI transport or tool serialization failure is evidence about scaffold
+compatibility and should be investigated before interpreting a horizon. On native Linux,
+the Docker Desktop host gateway used by the profile requires an equivalent local setup.

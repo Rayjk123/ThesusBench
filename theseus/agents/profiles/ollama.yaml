@@ -1,0 +1,22 @@
+name: ollama
+description: Codex through the sandbox proxy to a local Ollama model. Unofficial.
+install: { npm: "@openai/codex@0.171.0" }
+command: &command
+  ["codex", "exec", "--json", "--skip-git-repo-check", "--dangerously-bypass-approvals-and-sandbox",
+   "-c", "model_provider=\"theseus\"",
+   "-c", "model_providers.theseus={name=\"theseus\", base_url=\"http://model-proxy:8090/v1\", env_key=\"OPENAI_API_KEY\", wire_api=\"responses\", supports_websockets=false}",
+   "-c", "web_search=\"disabled\"",
+   "-c", "features.apply_patch_freeform=false",
+   "-m", "{model}", "{prompt}"]
+model: qwen3-coder:30b
+model_api:
+  provider: openai
+  host: host.docker.internal:11434
+  base_url_env: OPENAI_BASE_URL
+  base_url_path: /v1
+  placeholder_env: { OPENAI_API_KEY: "theseus-proxy" }
+credentials: []
+usage_parser: codex_json
+resources: { cpus: 2, memory: 4g, pids: 2048 }
+check:
+  command: *command
