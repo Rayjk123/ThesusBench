@@ -17,6 +17,7 @@ jobs:
     timeout-minutes: 300
     env:
       RELEASE_ID: rc-${{ github.run_id }}-${{ github.run_attempt }}
+      THESEUS_RUNS_DIR: ${{ github.workspace }}/runs
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -27,9 +28,25 @@ jobs:
           docker info --format '{{.ServerVersion}}'
           rg --version
       - run: uv sync --locked --all-extras --python 3.12
+      - name: Record runner and source
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          mkdir -p "$THESEUS_RUNS_DIR"
+          {
+            git rev-parse HEAD
+            uv --version
+            uv run --locked --python 3.12 python --version
+            sw_vers
+            uname -m
+            docker info --format 'Docker {{.ServerVersion}} on {{.OperatingSystem}} ({{.Architecture}}, {{.NCPU}} CPUs, {{.MemTotal}} bytes memory)'
+          } > "$THESEUS_RUNS_DIR/$RELEASE_ID-runner.txt"
       - run: scripts/check-release.sh "$RELEASE_ID"
+      - name: Reconstruct release verdict from evidence
+        run: uv run --locked --python 3.12 python scripts/verify-release.py "$THESEUS_RUNS_DIR" "$RELEASE_ID"
       - name: Package validated source candidate
         run: |
+          test -z "$(git status --porcelain --untracked-files=all)"
           mkdir -p release-candidate
           git archive --format=tar.gz --prefix=ThesusBench/ \
             --output="release-candidate/ThesusBench-source.tar.gz" "$GITHUB_SHA"
@@ -48,15 +65,18 @@ jobs:
           name: twitter-${{ env.RELEASE_ID }}
           if-no-files-found: warn
           path: |
+            runs/${{ env.RELEASE_ID }}-runner.txt
             runs/vp-${{ env.RELEASE_ID }}*/validate/report.json
             runs/vp-${{ env.RELEASE_ID }}*/validate/report.txt
             runs/vp-${{ env.RELEASE_ID }}-ref/run.json
             runs/vp-${{ env.RELEASE_ID }}-ref/report.json
             runs/vp-${{ env.RELEASE_ID }}-ref/results/[0-9][0-9].json
+            runs/vp-${{ env.RELEASE_ID }}-ref/checkpoints/[0-9][0-9]/checkpoint.json
             runs/vp-${{ env.RELEASE_ID }}-ref/stages/*/steps.json
             runs/vp-${{ env.RELEASE_ID }}-ref/stages/*/load/result.json
             runs/rn-${{ env.RELEASE_ID }}-*/run.json
             runs/rn-${{ env.RELEASE_ID }}-*/report.json
             runs/rn-${{ env.RELEASE_ID }}-*/results/[0-9][0-9].json
+            runs/rn-${{ env.RELEASE_ID }}-*/checkpoints/[0-9][0-9]/checkpoint.json
             runs/rn-${{ env.RELEASE_ID }}-*/stages/*/steps.json
             runs/rn-${{ env.RELEASE_ID }}-*/stages/*/load/result.json
