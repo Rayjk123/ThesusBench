@@ -110,3 +110,12 @@ Three clean-stack runs agreed across all 302 tests.
 The stages 1–5 pack validation failed overall. Stage 1 missed the chaos error-rate target
 (16.17% against 1%), and the load checks for `no_index` and `no_author_index` stopped during
 anonymous seeding against the authenticated reference. See `runs/vp-s5/validate/report.txt`.
+
+The release candidate run with version-matched seed traffic caught `no_index`. Omitting only
+the author index increased per-user p95 from 2.00 ms to 18.02 ms with zero errors, so that
+mutation still met the 50 ms target. The revised `no_author_index` also moves the author
+filter out of the database query. It streams the ordered global results and applies the
+author filter before the page limit. Sparse profiles amplify the work because the app must
+inspect many unrelated messages. The global path still limits its query as before.
+Per-user lists now have their own 50 ms p95 check. The seed size, request mix, and rate stay
+the same. The revised mutant needs fresh Docker validation.

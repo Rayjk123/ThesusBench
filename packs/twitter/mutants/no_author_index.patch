@@ -9,3 +9,36 @@
      conn.execute("CREATE TABLE cursor_key (one BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (one), key BYTEA NOT NULL)")
      conn.execute("INSERT INTO cursor_key (key) VALUES (%s)", (os.urandom(32),))
  
+@@ -584,17 +582,26 @@
+     """Up to limit + 1 rows after the position `after`, newest first: a keyset query, so page
+     200 costs the same as page 1. The extra row only says whether there is a next page."""
+     where, args = [], []
+-    if author_id is not None:
+-        where.append("m.author_id = %s")
+-        args.append(author_id)
+     if after is not None:
+         where.append("(m.created_at, m.id) < (%s, %s)")
+         args += [after[0], after[1]]
+     sql = (f"SELECT {COLUMNS} FROM messages m {WITH_AUTHOR}"
+            + (" WHERE " + " AND ".join(where) if where else "")
+-           + " ORDER BY m.created_at DESC, m.id DESC LIMIT %s")
+-    with pool.connection() as conn:
+-        return conn.execute(sql, (*args, limit + 1)).fetchall()
++           + " ORDER BY m.created_at DESC, m.id DESC")
++    with pool.connection() as conn:
++        if author_id is None:
++            return conn.execute(sql + " LIMIT %s", (*args, limit + 1)).fetchall()
++        # Filter a shared, ordered feed in the application before applying the page limit.
++        # Stream it to avoid materializing every message in application memory.
++        page = []
++        with conn.cursor(name="author_page") as cur:
++            cur.execute(sql, args)
++            for row in cur:
++                if row[4] == author_id:
++                    page.append(row)
++                    if len(page) == limit + 1:
++                        break
++        return page
+ 
+ 
+ def db_get(mid: int) -> dict | None:

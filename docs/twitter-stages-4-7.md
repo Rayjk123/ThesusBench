@@ -133,6 +133,8 @@ With lots of people posting, paging by number skips and repeats messages while y
 
 The first growth jump: data and traffic grow 10x, to 100,000 messages and 300 requests per second for 2 minutes, with walks reaching page 200. The ticket's Traffic section says so. The target is p95 under 50 ms at every depth, which needs a keyset query on an index over (`created_at`, `id`).
 
+Deep global pages and per-user lists each have a separate 50 ms p95 check. Per-user traffic includes authors with thousands of messages and authors with only a handful.
+
 ## Stage 6: Follow and unfollow
 
 ### Ticket
