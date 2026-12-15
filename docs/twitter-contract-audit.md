@@ -43,3 +43,25 @@ Earlier requirements still apply except where a later stage revises them.
 The generated Traffic section now makes it explicit that the aggregate p95
 includes all requests when the load specification has no `p95_of` filter.
 An operation with its own p95 target still contributes to the aggregate.
+
+### Stage 18 delivery probe
+
+Reuse a full-scale Stage 18 checkpoint and its local app image to measure live
+delivery without replaying the earlier releases. Choose a fresh disposable
+stack name and run the probe on the benchmark Docker host.
+
+```bash
+uv run --locked python scripts/check-twitter-celebrity.py \
+  --checkpoint runs/your-stage-18-run/checkpoints/18 --stack celebrity-delivery
+```
+
+The probe restores a copy of the checkpoint and verifies that the seeded author
+has at least 200,001 followers and that the last seeded account follows it. It
+publishes a new post and times when the post appears in each of that follower's
+feed orders. Both observations must arrive within five seconds of the create
+response. The probe emits JSON and returns 0 on a pass, 1 on a visibility miss,
+and 2 if it cannot establish the test conditions.
+
+This samples one established follower on a restored stack without concurrent
+load. Keep the result alongside the existing Stage 18 load and restart evidence.
+The sample leaves delivery across the full follower set under traffic unmeasured.
