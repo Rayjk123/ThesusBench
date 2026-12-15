@@ -32,6 +32,24 @@ people are still using it.
 
 ## Results
 
+### First model trials
+
+The score counts consecutive releases passed, starting with Messages. Each system
+got one attempt with eight minutes per stage. A failure ends the run.
+
+| System | Stages passed | Where it stopped |
+| --- | ---: | --- |
+| GPT-6.2 Sol · Codex, medium reasoning | **1/5** | The feed accepted two malformed requests that should have been rejected. |
+| Qwen3-Coder 30B · Ollama | **0/5** | The app could not start because two database libraries were incompatible. |
+| Devstral 24B · Ollama | **0/5** | The app needed a database driver it did not install. |
+
+These are **unofficial single attempts**. Sol could edit files and run local checks.
+The Ollama models returned complete files in one response without tools. Those
+differences and the small sample make a head-to-head ranking premature.
+[Trial settings and evidence](docs/first-trials.md)
+
+### Checking the grader
+
 | Reference validation for Twitter Stages 1–5 | Result |
 | --- | --- |
 | Full runs from fresh state | **5/5 on all three runs** |
@@ -40,7 +58,7 @@ people are still using it.
 | Runner | One macOS host using Docker Desktop |
 
 The reference results establish how the evaluator behaved on working and deliberately
-broken apps. Model scores are pending. Independent reproduction on a second host is
+broken apps. Independent reproduction on a second host is
 pending. The public release includes the frozen source, checksums, and evidence that you
 can use to reconstruct the result. [Download v0.1.0-rc.1](https://github.com/Rayjk123/ThesusBench/releases/tag/v0.1.0-rc.1)
 
