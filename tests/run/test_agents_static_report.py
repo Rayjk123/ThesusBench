@@ -125,7 +125,37 @@ def test_report_on_minimal_run(tmp_path):
         "suites": {}, "contract_violations": 0, "verdict": "fail"}))
     r = build(tmp_path)
     assert r["horizon"] == 1 and r["stage_pass_rate"] == 0.5 and r["cost_total"]["usd"] == 0.5
+    assert r["first_attempt_horizon"] == 1 and r["retries_used"] == 0 and r["attempt_count"] == 2
     assert r["stages"][0]["suites"]["feature"]["rate"] == 0.9
-    pj, ph = write_report(tmp_path)
+    _, ph = write_report(tmp_path)
     html = ph.read_text()
     assert "Horizon" in html and "01.feature.x" in html and "build_failed" in html
+
+
+def test_report_counts_cost_and_submissions_across_repairs(tmp_path):
+    (tmp_path / "results").mkdir()
+    attempts = [
+        {"attempt": 1, "verdict": "fail", "commit": "abc",
+         "usage": {"wall_seconds": 3, "tokens_in": 10, "tokens_out": 2, "tokens": 12, "usd": 0.5}},
+        {"attempt": 2, "verdict": "pass", "commit": "def",
+         "usage": {"wall_seconds": 2, "tokens_in": 4, "tokens_out": 1, "tokens": 5, "usd": 0.2}},
+    ]
+    (tmp_path / "run.json").write_text(json.dumps({
+        "horizon": 1, "first_attempt_horizon": 0, "retries": 2, "retries_used": 1,
+        "attempts": {"01": attempts}, "budget": {"wall_seconds": 8, "tokens": 40, "usd": 1},
+        "interrupted_attempts": {"01": [{"attempt": 2, "usage": {"wall_seconds": 1}}]},
+    }))
+    (tmp_path / "results" / "01.json").write_text(json.dumps({
+        "stage": 1, "commit": "def", "verdict": "pass", "cost": attempts[1]["usage"],
+    }))
+    report = build(tmp_path)
+    assert report["horizon"] == 1 and report["first_attempt_horizon"] == 0
+    assert report["retries_used"] == 1 and report["attempt_count"] == 2
+    assert report["attempts"]["01"] == attempts
+    assert report["interrupted_attempt_count"] == 1
+    assert report["cost_total"] == {"wall_seconds": 6, "tokens_in": 14, "tokens_out": 3, "usd": 0.7}
+    _, html = write_report(tmp_path)
+    output = html.read_text()
+    for label in ("First-attempt horizon", "Horizon with repairs", "Submissions / repairs",
+                  "Interrupted submissions", "abc", "def"):
+        assert label in output

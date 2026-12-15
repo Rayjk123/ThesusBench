@@ -57,7 +57,7 @@ with the selected model installed locally. Follow the main setup instructions,
 then start a new trial in one terminal.
 
 ```bash
-uv run --locked theseus run twitter --stages 1-5 --agent external --minutes 8 --run-id local-qwen-01
+uv run --locked theseus run twitter --stages 1-5 --agent external --minutes 8 --retries 0 --run-id local-qwen-01
 ```
 
 When `runs/local-qwen-01/stages/01/agent/EXTERNAL.md` appears, use a second terminal.

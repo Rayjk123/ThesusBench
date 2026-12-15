@@ -48,6 +48,9 @@ class FakeSteps:
     def placeholder_image(self):
         return "placeholder"
 
+    def image_exists(self, tag):
+        return True
+
     def build(self, repo, tag, log_path):
         self._c("build", tag)
         self.stage = int(tag.rsplit(":", 1)[1][:2])
@@ -302,3 +305,148 @@ def test_failed_reference_never_enters_reference_cache(tmp_path):
     assert meta["verdicts"] == {"01": "fail"}
     assert (o.dir / "checkpoints" / "01" / "checkpoint.json").exists()
     assert not o.ref_cache_root().exists()
+
+
+def test_repairs_preserve_attempt_artifacts_and_restore_production(tmp_path):
+    class RepairSteps(FakeSteps):
+        def run_agent(self, agent, repo, stage, run, budget, out_dir, pack_dir, unsandboxed):
+            if stage == 2:
+                ledger = out_dir.parents[2] / "ledger.jsonl"
+                assert all(json.loads(line)["stage"] == 1 for line in ledger.read_text().splitlines())
+                if self.feature_fail.get(stage):
+                    (repo / "candidate-marker.txt").write_text("initial candidate")
+                    self.first_budget = budget
+                else:
+                    assert (repo / "candidate-marker.txt").read_text() == "initial candidate"
+                    assert "Feature checks failed (2 of 10)." in (repo / "TICKET.md").read_text()
+                    assert budget == Budget(8.5, 0.99, 950)
+            return super().run_agent(agent, repo, stage, run, budget, out_dir, pack_dir, unsandboxed)
+
+        def snapshot(self, stack, name):
+            if name == "stage-02":
+                self.feature_fail.pop(2, None)
+            return super().snapshot(stack, name)
+
+    steps = RepairSteps(tmp_path / "stacks", feature_fail={2: 2})
+    run = Orchestrator(RunConfig(PACK, [1, 2, 3], "fake", "retry", retries=2,
+                                 budget=Budget(10.0, 1.0, 2000)),
+                       steps, tmp_path / "runs", log=lambda _: None)
+    # apply_reference removes files outside its reference tree. Write the marker
+    # as an actual candidate change after the first fake submission.
+    from theseus.agents import adapters
+
+    reference = adapters.apply_reference
+    from unittest.mock import patch
+
+    def apply(repo, ref):
+        marker = repo / "candidate-marker.txt"
+        content = marker.read_text() if marker.exists() else None
+        reference(repo, ref)
+        if content is not None:
+            marker.write_text(content)
+
+    with patch.object(adapters, "apply_reference", apply):
+        meta = run.run()
+    assert meta["horizon"] == 3 and meta["first_attempt_horizon"] == 1 and meta["retries_used"] == 1
+    initial, repaired = meta["attempts"]["02"]
+    assert initial["verdict"] == "fail" and repaired["verdict"] == "pass"
+    archive = run.dir / initial["artifact_path"]
+    assert (archive / "results" / "02.tests.json").is_file()
+    assert (archive / "stages" / "02" / "steps.json").is_file()
+    checkpoint = json.loads((archive / "checkpoints" / "02" / "checkpoint.json").read_text())
+    assert checkpoint["image"] == "theseus-run-retry:02"
+    assert (run.dir / "checkpoints" / "02" / "checkpoint.json").is_file()
+    assert ("restore", "retry-production", "resume") in steps.calls
+    assert [json.loads(line)["stage"] for line in run.ledger.read_text().splitlines()] == [1, 2, 3]
+
+
+def test_two_repairs_limit(tmp_path):
+    _, meta, _ = _run(tmp_path, stages=(1,), feature_fail={1: 2}, retries=2)
+    assert meta["horizon"] == 0 and meta["retries_used"] == 2
+    assert [record["verdict"] for record in meta["attempts"]["01"]] == ["fail", "fail", "fail"]
+
+
+def test_evaluator_error_does_not_use_repair(tmp_path):
+    _, meta, _ = _run(tmp_path, stages=(1,), seed_unavailable=True, feature_fail={1: 2}, retries=2)
+    assert meta["verdicts"] == {"01": "error"}
+    assert len(meta["attempts"]["01"]) == 1 and meta["retries_used"] == 0
+
+
+def test_lost_writes_stop_even_with_keep_going(tmp_path, monkeypatch):
+    actual = FakeSteps.load
+
+    def load(self, *args):
+        result = actual(self, *args)
+        result.lost_writes = 1
+        return result
+
+    monkeypatch.setattr(FakeSteps, "load", load)
+    _, meta, _ = _run(tmp_path, retries=2, keep_going=True)
+    assert meta["verdicts"] == {"01": "fail"}
+    assert len(meta["attempts"]["01"]) == 1 and meta["retries_used"] == 0
+
+
+def test_resume_repair_reuses_code_and_charges_interrupted_time(tmp_path, monkeypatch):
+    class InterruptedRepair(FakeSteps):
+        repair = 0
+
+        def run_agent(self, agent, repo, stage, run, budget, out_dir, pack_dir, unsandboxed):
+            if stage == 2 and "Previous submission" in (repo / "TICKET.md").read_text():
+                self.repair += 1
+                if self.repair == 1:
+                    (repo / "repair-note.txt").write_text("partial repair")
+                    (out_dir / "agent.json").write_text(json.dumps({
+                        "wall_seconds": 3.0, "usd": None, "tokens_in": None, "tokens_out": None,
+                    }))
+                    raise KeyboardInterrupt
+                assert (repo / "repair-note.txt").read_text() == "partial repair"
+                assert budget.wall_seconds == 5.5
+                self.feature_fail.pop(2)
+            return super().run_agent(agent, repo, stage, run, budget, out_dir, pack_dir, unsandboxed)
+
+    steps = InterruptedRepair(tmp_path / "stacks", feature_fail={2: 2})
+    run = Orchestrator(RunConfig(PACK, [1, 2], "external", "r-repair", retries=2,
+                                 budget=Budget(10.0, None, None)),
+                       steps, tmp_path / "runs", log=lambda _: None)
+    with pytest.raises(KeyboardInterrupt):
+        run.run()
+    meta = Orchestrator.resume(run.dir, steps, log=lambda _: None)
+    assert meta["horizon"] == 2 and meta["first_attempt_horizon"] == 1 and meta["retries_used"] == 1
+    assert [c for c in steps.calls if c[:2] == ("agent", "external") and c[-1] == 1] == [
+        ("agent", "external", 1),
+    ]
+    archived = run.dir / meta["interrupted_attempts"]["02"][0]["artifact_path"]
+    assert (archived / "stages" / "02" / "agent" / "agent.json").is_file()
+
+
+def test_fork_repairs_restore_the_fork_base(tmp_path):
+    _run(tmp_path, stages=(1,), agent="reference", run_id="ref-retry")
+    run, meta, steps = _run(tmp_path, stages=(2,), from_stage=2, retries=2, feature_fail={2: 2})
+    assert meta["verdicts"] == {"02": "fail"}
+    assert steps.calls.count(("restore", "rn-t-production", "fork-base")) == 3
+    assert [json.loads(line)["stage"] for line in run.ledger.read_text().splitlines()] == [1, 2]
+
+
+def test_repair_budget_exhaustion_leaves_final_paths(tmp_path):
+    run, meta, _ = _run(tmp_path, stages=(1,), feature_fail={1: 2}, retries=2,
+                        budget=Budget(1.5, 1.0, 2000))
+    assert meta["retries_used"] == 0 and meta["verdicts"] == {"01": "fail"}
+    assert meta["attempts"]["01"][0]["artifact_path"] == "."
+    assert (run.results / "01.json").is_file()
+
+
+def test_repair_feedback_describes_behavior_without_hidden_evidence(tmp_path):
+    run = Orchestrator(RunConfig(PACK, [1, 2], "external", "rn-feedback", retries=2),
+                       FakeSteps(tmp_path / "stacks"), tmp_path / "runs")
+    failures = [
+        {"id": "02.feature.order_newest_first[secret]", "kind": "assertion", "message": "secret"},
+        {"id": "01.feature.body_invalid", "kind": "contract", "message": "hidden answer"},
+        {"id": "02.feature.freshness", "kind": "timeout"},
+    ]
+    feedback = run._repair_feedback({"stage": 2, "suites": {
+        "feature": {"passed": 1, "failed": 3, "failures": failures},
+    }})
+    assert "List messages (result ordering)" in feedback
+    assert "Message CRUD (request validation)" in feedback
+    assert "visibility after writes" in feedback and "timed out" in feedback
+    assert all(private not in feedback for private in ("secret", "order_newest_first", "hidden answer"))
