@@ -27,8 +27,8 @@ Every release is checked for security and performance, not only for the behaviou
   same time, so migrations must be safe to run concurrently (for example, take a lock).
 - Keep no state in process memory that another request depends on: two replicas run behind
   a load balancer and any request can land on either.
-- The load balancer talks to your app over HTTP/1.1 and reuses connections (keep-alive): one
-  connection carries many requests in a row, including ones your app rejects.
+- The load balancer talks to your app over HTTP/1.1 and opens a fresh upstream connection
+  per request.
 
 ## Environment your app receives
 

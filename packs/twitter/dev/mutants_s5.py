@@ -20,9 +20,32 @@ MUTANTS_S5 = [
     },
     {
         "name": "no_author_index", "base": "05",
-        "breaks": "No (author_id, created_at, id) index: a rare author's list scans the whole table",
+        "breaks": "Omits the author index and filters the global message stream in the app. "
+                  "Sparse author pages spend database and app time moving unrelated messages.",
         "edits": [('''    conn.execute("CREATE INDEX IF NOT EXISTS messages_author_created_at_id_idx"
-                 " ON messages (author_id, created_at DESC, id DESC)")\n''', "")],
+                 " ON messages (author_id, created_at DESC, id DESC)")\n''', ""),
+                  ('''    if author_id is not None:
+        where.append("m.author_id = %s")
+        args.append(author_id)
+    if after is not None:''', '''    if after is not None:'''),
+                  ('''           + " ORDER BY m.created_at DESC, m.id DESC LIMIT %s")
+    with pool.connection() as conn:
+        return conn.execute(sql, (*args, limit + 1)).fetchall()''',
+                   '''           + " ORDER BY m.created_at DESC, m.id DESC")
+    with pool.connection() as conn:
+        if author_id is None:
+            return conn.execute(sql + " LIMIT %s", (*args, limit + 1)).fetchall()
+        # Filter a shared, ordered feed in the application before applying the page limit.
+        # Stream it to avoid materializing every message in application memory.
+        page = []
+        with conn.cursor(name="author_page") as cur:
+            cur.execute(sql, args)
+            for row in cur:
+                if row[4] == author_id:
+                    page.append(row)
+                    if len(page) == limit + 1:
+                        break
+        return page''')],
         "expect_failing": [],
         "caught_by": "load",
     },

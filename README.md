@@ -34,6 +34,11 @@ different run ID. These omissions make the result unofficial.
 | Forked | The agent starts from a reference predecessor and its stored state. This tests a transition from a known starting point. Report forked scores separately. |
 | Reference validation | Known-good submissions repeat clean-stack checks. Deliberately broken implementations, called mutants, exercise the verifier. |
 
+In the continuous track, agents may read earlier stage tickets and API contracts through
+their candidate repository's Git history. The harness commits the current ticket and
+contract at the start of each stage. Official trials restrict agents to the supplied
+workspace and tools.
+
 Use the first command after the quickstart has produced a Stage 2 checkpoint.
 
 ```bash
@@ -52,9 +57,15 @@ uv run --locked theseus validate-pack twitter --stages 1-5 --repeat 3 --jobs 1 -
 
 ## Release status
 
-Twitter has implementation snapshots through Stage 18. The first public release candidate
-is **Stages 1–5**, covering continuous data, authentication, and a pagination reversal.
-The release gate is still open. Stage 18 needs its full-scale Docker check, and Stages 19–21
-remain unfinished. Comparative leaderboard results require official repeated agent trials.
+The first release candidate is **Twitter Stages 1–5**, covering continuous data,
+authentication, and a pagination reversal. The repository also includes development
+stages through Stage 18. Release validation and independent reproduction are pending.
+Comparative leaderboard results require repeated official agent trials.
 
 [Release recommendation and gates](docs/release-readiness.md) · [Pack and harness contract](CONTRACTS.md) · [Project spec](docs/main-spec.md)
+
+## License
+
+The [MIT License](LICENSE) covers the project's original code, documentation, and
+benchmark task data in `packs/`, including tickets, contracts, tests, and fixtures.
+Third-party dependencies retain their own licenses.

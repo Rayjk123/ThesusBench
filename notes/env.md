@@ -53,8 +53,10 @@ One Compose project per stack, project name = stack name, files in `runs/<stack>
   `no-new-privileges`, `restart: unless-stopped` (a `docker kill` counts as a manual
   stop, so a killed replica stays down until `start_replica`).
 * LB: nginx 1.29 round robin over `app-N:8000 resolve`, passive health
-  (`max_fails=1 fail_timeout=3s`, `proxy_next_upstream error timeout http_502
-  http_503 http_504`, 2 tries; non-idempotent requests only retried if never sent).
+  (`max_fails=2 fail_timeout=3s`, `proxy_next_upstream error timeout http_502
+  http_503 http_504`, 2 tries). Two failures are required before nginx ejects a
+  peer, so a single connection failure on the survivor does not eject it during
+  a replica outage. nginx does not retry POST or PATCH once sent.
 * **nginx re-resolution gotcha**: a recreated replica gets a new IP and nginx's
   `resolve` keeps hitting the old address for a while (connect timeouts, then "no
   live upstreams" = 502s; seen as ~30 502s in one rolling deploy). Fixes, all
@@ -62,10 +64,9 @@ One Compose project per stack, project name = stack name, files in `runs/<stack>
   1. Drain: before recreating a replica, lb.conf marks it `down` and the LB is
      reloaded (graceful), then 0.5 s for in-flight requests. After it's healthy it is
      put back and the LB reloaded again (which also re-resolves its IP).
-  2. The gateway's LB port is an **HTTP** proxy with upstream keep-alive, not a TCP
-     stream: an LB reload closes idle keep-alive connections, and with a stream hop
-     that close reached the client as a connection error (~1 per deploy). The HTTP
-     hop retries on a fresh upstream connection instead.
+  2. The gateway's LB port uses an HTTP proxy. Client keep-alive terminates there,
+     and the gateway and LB open a fresh upstream connection per request. This
+     avoids reusing a socket while an LB worker reloads or an app closes idle sockets.
   3. The gateway itself is never reloaded (that would close clients' keep-alive
      connections); its replica/db ports are streams with `resolver valid=1s`.
   4. lb.conf is rewritten in place (same inode), because it is a bind mount.

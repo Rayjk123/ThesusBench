@@ -2,8 +2,8 @@
 # traffic and data: 300 requests per second for 2 minutes over 100,000 messages. "Load more"
 # walks reach page 200 (walk: setup() walks 200 pages of 20 once and starts walks at random
 # depths from those cursors), and per-user lists hit users with thousands of messages and
-# users with a handful. The target is p95 under 50 ms at every depth: walk_deep (pages
-# 100-200) has its own target so a deep-page slowdown can't hide in the average. Logins pay for
+# users with a handful. Deep walk requests (pages 100+) and per-user lists
+# each have their own 50 ms p95 target so faster global requests cannot hide them. Logins pay for
 # the slow hash by design, so they keep stage 4's separate target, at 1% of traffic.
 script: cursor.js
 rate: 300
@@ -15,7 +15,7 @@ walk: {max_pages: 200, limit: 20}
 mix: {walk: 40, list: 25, user_list: 15, post: 14, patch: 5, login: 1}
 thresholds:
   p95_ms: 50
-  p95_of: [list, walk, user_list, post, patch]
-  p95_by_name: {walk_deep: 50, login: 500}
+  p95_of: [list, walk, post, patch]
+  p95_by_name: {walk_deep: 50, user_list: 50, login: 500}
   error_rate: 0.001
 lost_writes: check
