@@ -13,8 +13,13 @@ model API calls were made. External mode does not meter Codex subscription usage
 | `json-devstral-s15` | 0/5 | The image built. SQLAlchemy requested psycopg, but the submission installed psycopg2-binary. Both replicas failed at startup. |
 
 Sol's Feed release passed 21/21 feature, 109/109 regression, 300/300 persistence,
-and 11/13 security checks. It accepted malformed list limits in both plain and
-encoded forms. The evaluator counted this as a failure even though the feed was fast
+and 11/13 security checks. **The Feed verdict is disputed.** The original ticket
+told agents to ignore unknown query parameters. It did not say whether a structured
+form of a known parameter counted as unknown or invalid. Sol ignored it. The grader
+required rejection and tested the same distinction in two encodings.
+
+The original 1/5 result remains in the record. A fresh run with the clarified ticket
+is needed to measure performance under the new rules. The feed was fast
 (5.71 ms p95) and the rollout preserved the data. None of these trials reached
 page numbers. A zero means the first release failed. It says nothing about how
 the system would do on later tickets in isolation.

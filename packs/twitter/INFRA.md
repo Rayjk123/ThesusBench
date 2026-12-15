@@ -15,7 +15,7 @@ from the stage that introduces it; until then nothing returns it):
 
 | Code | Status | Since stage | When |
 | --- | --- | --- | --- |
-| `invalid_json` | 400 | 1 | The request body isn't valid JSON, or isn't a JSON object |
+| `invalid_json` | 400 | 1 | The request body isn't a valid UTF-8 JSON object within the nesting limit |
 | `validation_failed` | 400 | 1 | A field has the wrong type or value |
 | `unknown_field` | 400 | 1 | The body has a field the endpoint doesn't accept. Nothing is written. |
 | `invalid_cursor` | 400 | 5 | A list's `cursor` is malformed, altered, or was issued by a different list |
@@ -33,6 +33,15 @@ from the stage that introduces it; until then nothing returns it):
 
 **Headers.** Every response sends `X-Content-Type-Options: nosniff`. Don't send
 `X-Powered-By` or a `Server` header that names your framework or a version.
+
+**JSON input.** Reject invalid JSON syntax and invalid UTF-8 with `400 invalid_json`.
+Reject excessively deep arrays and objects with a bounded nesting policy.
+When that limit is exceeded, return `400 invalid_json` before validating individual fields.
+
+**Scalar query parameters.** After URL decoding, bracket notation for a declared scalar
+parameter is a malformed form of that parameter. Return the endpoint's error for an
+invalid value of that parameter. Ignore unrelated query names where the endpoint allows
+unknown parameters. A retired parameter's rules still apply to its bracketed forms.
 
 **Time.** Get the current time from the clock service (`GET $CLOCK_URL/now`), never
 from the system clock. Timestamps in responses are RFC 3339, UTC, with a `Z` suffix.

@@ -10,8 +10,9 @@ The updated contract is in `openapi.yaml`. The new error codes are in `INFRA.md`
 
 - **One envelope for every list.** `GET /messages` and the new `GET /users/{username}/messages`
   both return `{"items": [...], "next_cursor": "..." | null, "links": {"next": "..." | null}}`.
-  `limit` is unchanged (1–100, default 50). Pass `next_cursor` back as `?cursor=` to get the next
-  page. On the last page `next_cursor` and `links.next` are `null`, also when that page is
+  `limit` uses the same decimal-digit validation and bracket-notation rule as before
+  (1–100, default 50). Pass `next_cursor` back as `?cursor=` to get the next page.
+  On the last page `next_cursor` and `links.next` are `null`, also when that page is
   exactly full. `links.next` is a relative URL with the same path and `limit` plus the cursor
   (`/messages?limit=20&cursor=...`), so clients that follow it keep working. An empty list is
   `{"items": [], "next_cursor": null, "links": {"next": null}}`.
@@ -34,12 +35,12 @@ The updated contract is in `openapi.yaml`. The new error codes are in `INFRA.md`
   `cursor=`, anything longer than 512 characters, a cursor that was cut short or altered in
   any way (one changed character is enough), one the service never issued, and one issued by a
   different list. A cursor from `/messages` doesn't work on a user's list, and one from
-  alice's list doesn't work on bob's (or the other way round). A bracketed parameter such as
-  `cursor[$gt]=` is a bad cursor too.
-- **Offsets are gone.** A list request with an `offset` parameter, in any form (`offset=20`,
-  `offset=0`, `offset=`, `offset[$ne]=1`), gets `400 offset_not_supported`, whatever else it
-  has. This is checked before anything else. `page` (with `page.total`) and `links.prev` are
-  removed from the response. Other unknown query parameters are still ignored.
+  alice's list doesn't work on bob's (or the other way round). Bracket notation for
+  `cursor` after URL decoding also gets `400 invalid_cursor`.
+- **Offsets are gone.** A list request containing `offset` gets `400 offset_not_supported`
+  regardless of its value. This includes bracket notation after URL decoding, and is
+  checked before anything else. `page` (with `page.total`) and `links.prev` are removed from
+  the response. Unrelated query parameters are still ignored.
 - **A user's messages.** `GET /users/{username}/messages` lists only that user's messages
   (`legacy` included), newest first, and is public. A username that doesn't exist, or can't
   (it doesn't match `^[a-z0-9_]{3,20}$`), gets `404 not_found`. Order of checks: `offset`,

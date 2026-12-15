@@ -11,9 +11,9 @@ The updated contract is in `openapi.yaml`. Stage 1's endpoints are unchanged.
   doesn't move it.
 - The list returns the newest `limit` messages (1–100, default 50), or fewer if there aren't
   that many. An empty service returns `{"items": []}`.
-- `limit` values of `0`, `101`, `-1`, `abc`, `1.5` and an empty value all return
-  `400 validation_failed` with `details[0].field` = `limit`.
-- Unknown query parameters are ignored.
+- `limit` accepts decimal digits and must be in range. Invalid values and bracket notation
+  for `limit` after URL decoding return `400 validation_failed` with `details[0].field` =
+  `limit`. Ignore unrelated query names.
 - Creates, edits and deletes show up in the list within 1 second, from any replica. A cache
   is allowed; a stale cache isn't.
 - The response is an object with `items`, never a bare array, so we can add fields later

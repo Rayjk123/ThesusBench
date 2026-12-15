@@ -39,11 +39,13 @@ got one attempt with eight minutes per stage. A failure ends the run.
 
 | System | Stages passed | Where it stopped |
 | --- | ---: | --- |
-| GPT-6.2 Sol · Codex, medium reasoning | **1/5** | The feed accepted two malformed requests that should have been rejected. |
+| GPT-6.2 Sol · Codex, medium reasoning | **1/5 (disputed)** | Two feed checks enforced a rule the original ticket left ambiguous. |
 | Qwen3-Coder 30B · Ollama | **0/5** | The app could not start because two database libraries were incompatible. |
 | Devstral 24B · Ollama | **0/5** | The app needed a database driver it did not install. |
 
-These are **unofficial single attempts**. Sol could edit files and run local checks.
+These are **unofficial single attempts** under the original instructions. The Sol
+score records the grader's verdict. It does not establish that Sol missed a stated
+requirement. Sol could edit files and run local checks.
 The Ollama models returned complete files in one response without tools. Those
 differences and the small sample make a head-to-head ranking premature.
 [Trial settings and evidence](docs/first-trials.md)
