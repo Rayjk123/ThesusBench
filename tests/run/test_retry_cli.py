@@ -1,6 +1,7 @@
 """The retry policy is set at launch and kept when a run resumes."""
 
 import pytest
+from rich.text import Text
 from typer.testing import CliRunner
 
 from theseus.cli import app
@@ -38,4 +39,4 @@ def test_run_sets_retry_budget(monkeypatch, tmp_path, agent, options, expected):
 def test_run_rejects_invalid_retry_settings(options, message):
     result = CliRunner().invoke(app, ["run", "twitter", *options])
     assert result.exit_code == 2
-    assert message in result.output
+    assert message in Text.from_ansi(result.output).plain
