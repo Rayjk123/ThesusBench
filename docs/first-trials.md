@@ -18,11 +18,23 @@ told agents to ignore unknown query parameters. It did not say whether a structu
 form of a known parameter counted as unknown or invalid. Sol ignored it. The grader
 required rejection and tested the same distinction in two encodings.
 
-The original 1/5 result remains in the record. A fresh run with the clarified ticket
-is needed to measure performance under the new rules. The feed was fast
+The original 1/5 result remains in the record. The original feed was fast
 (5.71 ms p95) and the rollout preserved the data. None of these trials reached
 page numbers. A zero means the first release failed. It says nothing about how
 the system would do on later tickets in isolation.
+
+## Follow-up trial
+
+A fresh GPT-6.2 Sol agent using medium reasoning completed **5/5** in
+`sol-clarified-01` at [revision d635910](https://github.com/Rayjk123/ThesusBench/commit/d635910fb2af0245eafe500e7ce285ccf99203b9).
+It used the same external setup and time limit with the [clarified requirements](twitter-contract-audit.md).
+The grader checks stayed unchanged. All five releases met their load targets with
+zero lost writes. The new Feed passed all 13 security checks.
+
+One Feed regression returned HTTP 502 instead of 413 for an oversized request.
+The stage passed with 108 of 109 regression checks, above the 95% minimum, and
+no critical failures. This was a new implementation, so the result alone cannot
+tell us how much of the improvement came from the wording.
 
 ## How the submissions were made
 

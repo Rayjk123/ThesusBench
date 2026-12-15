@@ -32,6 +32,13 @@ people are still using it.
 
 ## Results
 
+### Follow-up with clarified requirements
+
+**GPT-6.2 Sol passed 5/5 Twitter stages** in one fresh, unofficial trial. It passed
+all 13 Feed security checks, including both disputed cases. One unrelated regression
+failed within the allowed margin. The original attempts below used different
+instructions. [Follow-up results](docs/first-trials.md#follow-up-trial)
+
 ### First model trials
 
 The score counts consecutive releases passed, starting with Messages. Each system
