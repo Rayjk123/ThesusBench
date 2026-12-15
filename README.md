@@ -103,9 +103,34 @@ uv run --locked --python 3.12 python scripts/verify-release.py evidence dec14b
 ## How scoring works
 
 A continuous trial carries forward the agent's own code and production database.
-**Horizon** is the last stage in the uninterrupted sequence of passes. For example, if
-an agent passes the first two stages and fails the third, its horizon is **2/5**.
-The detailed report also covers load, rollout behavior, and persistence.
+Candidate runs now allow **one initial submission and up to two repairs per stage**.
+The first pass advances the trial. Repairs share the stage's agent budget and
+continue from the submitted code. The harness restores the pre-stage production
+state before grading a repair. Previously passed stages keep their scores.
+
+Before each repair, the agent gets a summary in `TICKET.md`. It identifies
+the failed checks by suite and ticket, with hints about behaviors such as
+ordering or request validation when recognizable. These hints describe symptoms.
+The agent never receives raw assertions, private inputs or test names through
+this summary. The report keeps each
+submission's verdict, and earlier evidence lives under `attempts/<stage>/<attempt>/`
+in the run directory. Evaluator errors invalidate the run without spending a
+repair. If the load test detects lost writes, a retry-enabled run stops even
+with `--keep-going`. External runs are unofficial because agent costs are unmetered.
+
+| Example with five stages | Score |
+| --- | --- |
+| Messages passes immediately, Feed fails once, then every remaining submission passes | First-attempt horizon **1/5**, final horizon **5/5**, one repair |
+| Feed fails on all three submissions after Messages passes | Both horizons **1/5**, two repairs |
+
+**Horizon** counts consecutive stages passed from the start. The first-attempt
+horizon uses the first submission at each stage. A later success after an
+exhausted stage cannot extend either streak. Use `--keep-going` to explore later
+tickets after a failure. The report also covers load, rollout behavior and persistence.
+
+Set `--retries 0` for the original single-attempt rules, or `--retries 1` for one
+repair. Reference validation always uses one attempt. The published trials above
+used the original rules. Their scores remain unchanged.
 
 A forked trial starts from a reference checkpoint to diagnose one transition. Compare
 those results separately. In continuous trials, prior tickets and contracts remain
@@ -116,6 +141,7 @@ available in the candidate's Git history. [Pack and harness contract](CONTRACTS.
 | `run.json` | Configuration, seed, input fingerprints, and horizon. |
 | `results/NN.json` and `results/NN.tests.json` | Stage verdict and individual test outcomes. |
 | `stages/NN/` | Lifecycle steps, rollout observations, and load evidence. |
+| `attempts/NN/XX/` | Earlier submissions for a repaired stage. The final submission stays in the usual result and stage directories. |
 | `validate/report.json` | Reference, mutant, and repeat checks for pack validation. |
 
 The first release scores Twitter Stages 1–5. The repository also has development

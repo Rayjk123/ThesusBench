@@ -41,7 +41,7 @@ candidate files and local static checks. It received no hidden grader feedback.
 External mode does not meter subscription usage. No paid model API calls were made.
 
 ```bash
-uv run --locked theseus run twitter --stages 1-18 --agent external --keep-going --minutes 8 --usd 0 --run-id my-twitter18
+uv run --locked theseus run twitter --stages 1-18 --agent external --keep-going --minutes 8 --usd 0 --retries 0 --run-id my-twitter18
 ```
 
 At each stage, follow the external-agent instructions in the run directory.

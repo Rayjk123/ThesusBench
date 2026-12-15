@@ -26,7 +26,10 @@ def test_comparison_plans_matched_seeds_and_retains_pending(tmp_path, monkeypatc
     assert [(t["system"], t["seed"]) for t in plan["trials"]] == [
         ("sol", 7), ("astra", 7), ("astra", 8), ("sol", 8), ("sol", 9), ("astra", 9),
     ]
-    assert cli.invoke(compare.app, ["run", "release-t"]).exit_code == 0
+    preview = cli.invoke(compare.app, ["run", "release-t"])
+    assert preview.exit_code == 0
+    assert plan["retries"] == 2
+    assert preview.output.count("--retries 2") == 6
     assert not (root / "attempts").exists()
     assert cli.invoke(compare.app, ["report", "release-t"]).exit_code == 1
     report = json.loads((root / "report.json").read_text())
@@ -116,3 +119,36 @@ def test_ollama_agent_check_prefers_local_route_even_with_test_overrides(monkeyp
     assert profiles.load("ollama")["credentials"] == []
     ok, summary = runner.check("ollama")
     assert ok and "devstral:24b" in summary
+
+
+def test_repair_audit_checks_every_submission(tmp_path, monkeypatch):
+    archive = tmp_path / "attempts/01/01"
+    archive.mkdir(parents=True)
+    records = [{"attempt": 1, "commit": "bad", "verdict": "fail"},
+               {"attempt": 2, "commit": "fixed", "verdict": "pass"}]
+    meta = {"attempts": {"01": records}}
+    seen = []
+
+    def audit(folder, n, verdict, system):
+        seen.append((folder, verdict))
+        return {"commit": "fixed" if folder == tmp_path else "bad", "verdict": verdict}, []
+
+    monkeypatch.setattr(compare, "_stage", audit)
+    results = compare._submissions(tmp_path, 1, "pass", {}, meta, 2)
+    assert seen == [(archive, "fail"), (tmp_path, "pass")]
+    assert all(not issues for _, issues in results)
+    with pytest.raises(ValueError):
+        compare._submissions(tmp_path, 1, "pass", {}, meta, 0)
+    records[0]["commit"] = "different"
+    assert compare._submissions(tmp_path, 1, "pass", {}, meta, 2)[0][1]
+    archive.rmdir()
+    with pytest.raises(ValueError):
+        compare._submissions(tmp_path, 1, "pass", {}, meta, 2)
+
+
+def test_legacy_studies_explicitly_use_single_submission():
+    trial = {"seed": 7, "id": "pilot"}
+    system = {"profile": "codex", "model": "example"}
+    budget = {"wall_seconds": 60, "usd": 1, "tokens": 200}
+    assert compare._argv(trial, system, budget)[-2:] == ["--retries", "0"]
+    assert compare._argv(trial, system, budget, 2)[-2:] == ["--retries", "2"]

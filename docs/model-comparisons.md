@@ -9,6 +9,12 @@ and should be identified as public practice in any report.
 
 ## Plan a comparison
 
+The plan freezes the same repair allowance for every system. The default is
+`--retries 2`. Use `--retries 0` to match single-submission studies. Plans created
+before this option existed retain zero repairs. Compare systems within the same
+policy and report both median horizons and the number of repairs used.
+The audit checks the archived submissions as well as the final verdict.
+
 Choose exact provider snapshots with confirmed API access and list at least three ledger
 seeds. Every system receives the same seeds and per-stage budgets. A system is a model
 snapshot and a pinned coding scaffold. If two systems use different scaffolds, differences

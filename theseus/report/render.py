@@ -23,6 +23,8 @@ def build(run_dir: Path) -> dict[str, Any]:
     run_dir = Path(run_dir)
     meta = _read(run_dir / "run.json") or {}
     stages = []
+    attempts = meta.get("attempts") or {}
+    interrupted_attempts = meta.get("interrupted_attempts") or {}
     totals = {"wall_seconds": 0.0, "tokens_in": 0, "tokens_out": 0, "usd": 0.0}
     has_usd = False
     for rp in sorted((run_dir / "results").glob("[0-9][0-9].json")):
@@ -43,11 +45,12 @@ def build(run_dir: Path) -> dict[str, Any]:
                          "rate": round(v["passed"] / ran, 4) if ran else None,
                          "failures": [f["id"] for f in v.get("failures", [])][:50]}
         cost = r.get("cost") or {}
-        for k in ("wall_seconds", "tokens_in", "tokens_out"):
-            totals[k] += cost.get(k) or 0
-        if cost.get("usd") is not None:
-            totals["usd"] += cost["usd"]
-            has_usd = True
+        if not attempts.get(rp.stem):
+            for k in ("wall_seconds", "tokens_in", "tokens_out"):
+                totals[k] += cost.get(k) or 0
+            if cost.get("usd") is not None:
+                totals["usd"] += cost["usd"]
+                has_usd = True
         stages.append({
             "stage": n, "verdict": r.get("verdict"), "commit": r.get("commit"), "deploy": r.get("deploy") or {},
             "rollout_traffic": rollout.get("traffic"), "rollout_requests": rollout.get("requests"),
@@ -59,6 +62,14 @@ def build(run_dir: Path) -> dict[str, Any]:
                       for e in steps.get("steps", [])],
             "fallbacks": steps.get("fallbacks", []),
         })
+    for rows in [*attempts.values(), *interrupted_attempts.values()]:
+        for attempt in rows:
+            usage = attempt.get("usage") or {}
+            for k in ("wall_seconds", "tokens_in", "tokens_out"):
+                totals[k] += usage.get(k) or 0
+            if usage.get("usd") is not None:
+                totals["usd"] += usage["usd"]
+                has_usd = True
     totals["wall_seconds"] = round(totals["wall_seconds"], 1)
     totals["usd"] = round(totals["usd"], 6) if has_usd else None
     passed = sum(1 for s in stages if s["verdict"] == "pass")
@@ -66,6 +77,14 @@ def build(run_dir: Path) -> dict[str, Any]:
         "run": meta.get("run"), "pack": meta.get("pack"), "agent": meta.get("agent"), "model": meta.get("model"),
         "from": meta.get("from"), "stages_planned": meta.get("stages"),
         "horizon": meta.get("horizon"), "stage_pass_rate": round(passed / len(stages), 4) if stages else None,
+        "first_attempt_horizon": meta.get("first_attempt_horizon", meta.get("horizon")),
+        "retries": meta.get("retries", 0), "retries_used": meta.get("retries_used", 0),
+        "attempt_count": sum(len(rows) for rows in attempts.values()) + sum(
+            1 for stage in stages if not attempts.get(f"{stage['stage']:02d}")
+        ),
+        "attempts": attempts, "interrupted_attempts": interrupted_attempts,
+        "interrupted_attempt_count": sum(len(rows) for rows in interrupted_attempts.values()),
+        "budget": meta.get("budget") or {},
         "official": meta.get("official"), "credential_kind": meta.get("credential_kind"),
         "flags": {k: meta.get(k) for k in ("no_seed", "no_load", "keep_going", "unsandboxed")},
         "fork_base": meta.get("fork_base"), "stopped_early": meta.get("stopped_early"),
@@ -95,12 +114,19 @@ code{font-size:12px}details{margin:6px 0}
 {% if r.credential_kind %} · credential {{ r.credential_kind }}{% endif %}
 {% for k, v in r.flags.items() if v %} · {{ k }}{% endfor %}</div>
 <div class="kpis">
-<div class="kpi"><span class="muted">Horizon</span><b>{{ r.horizon }}</b></div>
+<div class="kpi"><span class="muted">{{ "Horizon with repairs" if r.retries else "Horizon" }}</span><b>{{ r.horizon }}</b></div>
+{% if r.retries %}
+<div class="kpi"><span class="muted">First-attempt horizon</span><b>{{ r.first_attempt_horizon }}</b></div>
+<div class="kpi"><span class="muted">Submissions / repairs</span><b>{{ r.attempt_count }} / {{ r.retries_used }}</b></div>
+{% endif %}
 <div class="kpi"><span class="muted">Stages passed</span><b>{{ r.stages|selectattr("verdict","equalto","pass")|list|length }} / {{ r.stages|length }}</b></div>
 <div class="kpi"><span class="muted">Wall time</span><b>{{ "%.0f"|format(r.cost_total.wall_seconds) }} s</b></div>
 <div class="kpi"><span class="muted">Tokens in / out</span><b>{{ r.cost_total.tokens_in }} / {{ r.cost_total.tokens_out }}</b></div>
 <div class="kpi"><span class="muted">Cost</span><b>{% if r.cost_total.usd is not none %}${{ "%.4f"|format(r.cost_total.usd) }}{% else %}–{% endif %}</b></div>
 </div>
+{% if r.budget %}<p class="muted">Shared agent budget per stage
+{% for label, key in (("seconds", "wall_seconds"), ("USD", "usd"), ("tokens", "tokens")) if r.budget.get(key) is not none %}
+ · {{ r.budget[key] }} {{ label }}{% endfor %}</p>{% endif %}
 {% if r.stopped_early %}<p class="warn">{{ r.stopped_early }}</p>{% endif %}
 {% if r.fork_base %}<p class="muted">Forked from the stage {{ r.fork_base.stage }} reference checkpoint <code>{{ r.fork_base.checkpoint }}</code>.</p>{% endif %}
 
@@ -111,6 +137,18 @@ code{font-size:12px}details{margin:6px 0}
 <td>{{ st.contract_violations }}</td><td>{{ st.deploy.clean }}</td><td>{{ st.deploy.production }}</td>
 <td>{% if st.deploy.rollout_error_rate is defined %}{{ "%.4f"|format(st.deploy.rollout_error_rate) }}{% endif %} <span class="muted">traffic: {{ st.rollout_traffic or "–" }}{% if st.rollout_requests %}, {{ st.rollout_requests }} req{% endif %}</span></td></tr>{% endfor %}
 </table></div>
+
+{% if r.attempts %}<h2>Submissions</h2><p class="muted">Usage shown for each submission with remaining budget at its start when available.</p><div class="wrap"><table>
+<tr><th>Stage</th><th>Attempt</th><th>Verdict</th><th>Commit</th><th>Reason</th><th>Seconds</th><th>Tokens</th><th>USD</th></tr>
+{% for stage, attempts in r.attempts|dictsort %}{% for attempt in attempts %}
+{% set used = attempt.usage or {} %}{% set allocated = attempt.budget or {} %}
+<tr><td>{{ stage }}</td><td>{{ attempt.attempt }}</td><td class="{{ attempt.verdict }}">{{ attempt.verdict }}</td>
+<td><code>{{ attempt.commit or "–" }}</code></td><td>{{ attempt.reason or "–" }}</td>
+{% for key in ("wall_seconds", "tokens", "usd") %}<td>{{ used[key] if used.get(key) is not none else "–" }}{% if allocated.get(key) is not none %}<span class="muted"> / {{ allocated[key] }}</span>{% endif %}</td>{% endfor %}</tr>
+{% endfor %}{% endfor %}</table></div>{% endif %}
+{% if r.interrupted_attempts %}<p class="warn">
+Interrupted submissions retained in the JSON report · {{ r.interrupted_attempt_count }}
+</p>{% endif %}
 
 <h2>Load, code quality and cost</h2><div class="wrap"><table>
 <tr><th>Stage</th><th>p95 ms</th><th>Error rate</th><th>Chaos error rate</th><th>Lost writes</th><th>Erosion</th><th>Verbosity</th><th>LOC</th><th>Wall s</th><th>Tokens in</th><th>Tokens out</th><th>USD</th><th>Agent</th></tr>

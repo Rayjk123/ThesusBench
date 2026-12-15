@@ -98,7 +98,9 @@ def _load_plan(study: str) -> tuple[Path, dict, str]:
     doc = _read(source)
     systems = doc["systems"]
     rebuilt = [_system(f"{s['id']}={s['profile']}:{s['model']}:{s['response_model']}") for s in systems]
-    if (doc["version"] != 1 or doc["study"] != study or doc["stages"] != STAGES or rebuilt != systems
+    retries = doc.get("retries", 0)
+    if (type(retries) is not int or retries not in range(3)
+            or doc["version"] != 1 or doc["study"] != study or doc["stages"] != STAGES or rebuilt != systems
             or doc["trials"] != _schedule(study, systems, doc["seeds"])):
         raise typer.BadParameter("Invalid or mismatched comparison plan.")
     return root, doc, hashlib.sha256(source.read_bytes()).hexdigest()
@@ -113,6 +115,7 @@ def plan(
     minutes: Annotated[float, typer.Option(min=0.01)] = 30,
     usd: Annotated[float, typer.Option(min=0.01)] = 10,
     tokens: Annotated[int, typer.Option(min=1)] = 1_000_000,
+    retries: Annotated[int, typer.Option(min=0, max=2, help="Repairs per stage for every system.")] = 2,
 ) -> None:
     """Freeze the checkout, model snapshots, matched seeds, and per-stage budgets."""
     systems = [_system(s) for s in system]
@@ -132,17 +135,17 @@ def plan(
         "rollout": "required with live traffic after first deployment",
         "load": "pack-defined seeding, load and scheduled chaos",
         "runner_class": runner_class, "budget": {"wall_seconds": minutes * 60, "usd": usd, "tokens": tokens},
-        "systems": systems, "seeds": seed, "trials": _schedule(study, systems, seed),
+        "systems": systems, "seeds": seed, "trials": _schedule(study, systems, seed), "retries": retries,
     }
     root.mkdir(parents=True, exist_ok=True)
     _write(root / "plan.json", doc, new=True)
     typer.echo(f"Saved {len(doc['trials'])} trial slots to {root / 'plan.json'}")
 
 
-def _argv(trial: dict, system: dict, budget: dict) -> list[str]:
+def _argv(trial: dict, system: dict, budget: dict, retries: int = 0) -> list[str]:
     return ["run", str(PACK), "--stages", "1-5", "--agent", system["profile"], "--model", system["model"],
             "--seed", str(trial["seed"]), "--run-id", trial["id"], "--minutes", str(budget["wall_seconds"] / 60),
-            "--usd", str(budget["usd"]), "--tokens", str(budget["tokens"])]
+            "--usd", str(budget["usd"]), "--tokens", str(budget["tokens"]), "--retries", str(retries)]
 
 
 @app.command()
@@ -152,7 +155,8 @@ def run(study: str, execute: Annotated[bool, typer.Option(help="Make live, poten
     systems = {s["id"]: s for s in doc["systems"]}
     if not execute:
         for trial in doc["trials"]:
-            typer.echo(shlex.join(["theseus", *_argv(trial, systems[trial["system"]], doc["budget"])]))
+            argv = _argv(trial, systems[trial["system"]], doc["budget"], doc.get("retries", 0))
+            typer.echo(shlex.join(["theseus", *argv]))
         return
     if _checkout() != doc["commit"] or inputs(PACK) != doc["inputs"]:
         raise typer.BadParameter("Checkout inputs or Python runtime changed since the study was planned.")
@@ -185,7 +189,7 @@ def run(study: str, execute: Annotated[bool, typer.Option(help="Make live, poten
             record = {"plan_sha256": digest, "runner": runner, "credential_kind": kinds[trial["system"]],
                       "exit_code": None}
             _write(receipt, record, new=True)
-            argv = _argv(trial, systems[trial["system"]], doc["budget"])
+            argv = _argv(trial, systems[trial["system"]], doc["budget"], doc.get("retries", 0))
             record["exit_code"] = subprocess.run(
                 [sys.executable, "-c", "from theseus.cli import app; app()", *argv], cwd=ROOT,
                 env={**os.environ, "THESEUS_RUNS_DIR": str(runs_dir())}, check=False,
@@ -277,6 +281,30 @@ def _stage(rdir: Path, n: int, verdict: str, system: dict) -> tuple[dict, list[s
     }, [f"Stage {n} {problem}" for problem in dict.fromkeys(problems)]
 
 
+def _submissions(rdir: Path, n: int, verdict: str, system: dict, meta: dict, retries: int):
+    """Audit archived failures as well as the final submission. Never follow manifest paths."""
+    label = f"{n:02d}"
+    if not retries and "attempts" not in meta:
+        return [_stage(rdir, n, verdict, system)]
+    records = meta["attempts"][label]
+    if not isinstance(records, list) or not 1 <= len(records) <= retries + 1:
+        raise ValueError("Invalid attempt count")
+    base = rdir / "attempts" / label
+    if {p.name for p in base.glob("*") if p.is_dir()} != {f"{i:02d}" for i in range(1, len(records))}:
+        raise ValueError("Inconsistent submission archive")
+    audited = []
+    for i, item in enumerate(records, 1):
+        final = i == len(records)
+        expected = verdict if final else "fail"
+        folder = rdir if final else base / f"{i:02d}"
+        summary, issues = _stage(folder, n, expected, system)
+        if item["attempt"] != i or item["verdict"] != expected or item["commit"] != summary["commit"]:
+            issues.append(f"Stage {n} attempt {i} does not match its evidence")
+        summary["attempt"] = i
+        audited.append((summary, issues))
+    return audited
+
+
 def _attempt(root: Path, trial: dict, doc: dict, digest: str, system: dict) -> dict:
     rid = trial["id"]
     path = root / "attempts" / f"{rid}.json"
@@ -313,11 +341,24 @@ def _attempt(root: Path, trial: dict, doc: dict, digest: str, system: dict) -> d
         if (sorted(verdicts) != STAGES[:end] or verdicts.get(end) not in {"pass", "fail"}
                 or meta.get("horizon") != out["horizon"]):
             problems.append("Run has an incomplete or invalid verdict sequence.")
+        retries = doc.get("retries", 0)
+        if meta.get("retries", 0) != retries:
+            problems.append("Repair allowance differs from the comparison plan.")
+        first = {}
+        used = 0
         for n in STAGES[:end]:
             if n in verdicts:
-                summary, issues = _stage(rdir, n, verdicts[n], system)
-                out["stages"].append(summary)
-                problems.extend(issues)
+                submissions = _submissions(rdir, n, verdicts[n], system, meta, retries)
+                first[n] = submissions[0][0]["verdict"]
+                used += len(submissions) - 1
+                for summary, issues in submissions:
+                    out["stages"].append(summary)
+                    problems.extend(issues)
+        out["first_attempt_horizon"] = horizon(first, 1)
+        out["retries_used"] = used
+        if retries and (meta.get("first_attempt_horizon") != out["first_attempt_horizon"]
+                        or meta.get("retries_used") != used):
+            problems.append("Repair counts or first-attempt score disagree with the archived submissions.")
         if not problems:
             out["status"] = "scored"
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
@@ -346,6 +387,8 @@ def _report(root: Path, doc: dict, digest: str) -> dict:
             "planned": len(group), "scored": len(valid), "invalid": sum(a["status"] == "invalid" for a in group),
             "pending": sum(a["status"] == "pending" for a in group),
             "median_horizon": median(scores) if scores else None,
+            "median_first_attempt_horizon": median(a["first_attempt_horizon"] for a in valid) if valid else None,
+            "retries_used": sum(a["retries_used"] for a in valid),
             "trajectories_reaching_stage": {n: sum(h >= n for h in scores) for n in STAGES},
         }
     return {"plan": doc, "plan_sha256": digest, "systems": aggregates, "trials": attempts,
@@ -361,7 +404,9 @@ def report(study: str) -> None:
     _write(path, result)
     for name, stats in result["systems"].items():
         typer.echo(f"{name}  {stats['scored']}/{stats['planned']} scored  "
-                   f"{stats['invalid']} invalid  {stats['pending']} pending  median horizon {stats['median_horizon']}")
+                   f"{stats['invalid']} invalid  {stats['pending']} pending  "
+                   f"median first-attempt horizon {stats['median_first_attempt_horizon']}  "
+                   f"median horizon {stats['median_horizon']}  repairs {stats['retries_used']}")
     typer.echo(f"{'Complete' if result['complete'] else 'Incomplete'} study. Wrote {path}")
     if not result["complete"]:
         raise typer.Exit(1)
