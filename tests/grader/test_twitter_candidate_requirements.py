@@ -36,3 +36,20 @@ def test_rendered_tickets_define_stage_specific_validation():
     assert "`cursor` after URL decoding also gets `400 invalid_cursor`" in cursor
     assert "A list request containing `offset` gets `400 offset_not_supported`" in cursor
     assert "Unrelated query parameters are still ignored" in cursor
+
+
+def test_later_tickets_define_profile_and_cursor_scope():
+    pack = load_pack(ROOT)
+    assert "return Profile objects, including both counts" in pack.render_ticket(6)
+    home = pack.render_ticket(7)
+    assert "belongs to Home and the signed-in viewer" in home
+    assert "another viewer or list returns 400 `invalid_cursor`" in home
+
+
+def test_later_tickets_define_hidden_writes_and_ranked_navigation():
+    pack = load_pack(ROOT)
+    blocks = pack.render_ticket(16)
+    assert "bookmark a hidden message, return 404" in blocks
+    ranked = pack.render_ticket(17)
+    assert "keep `order=chronological` in the URL" in ranked
+    assert "incompatible order returns 400 `invalid_cursor`" in ranked

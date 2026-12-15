@@ -7,7 +7,7 @@ Give each signed-in user a home feed and move the global message list to Explore
 - `GET /feed` returns the caller's messages and messages from accounts they currently follow. With no follows, the feed contains their own messages. An empty feed returns 200 with empty items and null next links.
 - Requests without a session get 401. Query parameters such as `user` and `author`, and headers such as `X-User-Id`, cannot change whose feed is returned.
 - Follows and unfollows take effect on the next request to either replica. Following adds the account's existing messages. Unfollowing removes them. New posts, edits, and deletes also show on the next request.
-- Use stage 5's message ordering and cursor envelope. A walk never repeats a message, and each page uses the follow graph in effect at the time of that request.
+- Use stage 5's message ordering, cursor envelope and validation. A Home cursor belongs to Home and the signed-in viewer who received it. A cursor from another viewer or list returns 400 `invalid_cursor`. A walk never repeats a message, and each page uses the follow graph in effect at the time of that request.
 - Public `GET /explore` has the same ordering, response envelope, and paging behavior as the previous global list. It also accepts a global cursor issued before the rollout. `GET /messages` now returns 410 `gone` with an error message that points to `/explore`. Message writes, individual message reads, and per-user message lists retain their behavior.
 
 Existing follows and messages must survive the rollout.

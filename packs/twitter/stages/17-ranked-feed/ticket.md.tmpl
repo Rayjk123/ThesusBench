@@ -4,5 +4,5 @@ Show standalone posts ahead of replies in the home feed, with chronological orde
 
 - `GET /feed` defaults to ranked ordering. Rank standalone posts first, then replies. Within each group, use newest-first time and descending message ID.
 - `GET /feed?order=chronological` keeps the previous ordering. `order=ranked` explicitly selects the default. Other values return 400 `validation_failed`.
-- Sources and visibility stay the same, including current follows and blocks. Pagination keeps the selected order and does not repeat items. A cursor belongs to its ordering and viewer. Old feed cursors resume chronologically when the request omits the toggle.
+- Sources and visibility stay the same, including current follows and blocks. Pagination keeps the selected order and does not repeat items. When building a next link for a chronological page, keep `order=chronological` in the URL. A cursor belongs to its ordering and viewer. A cursor sent with an incompatible order returns 400 `invalid_cursor`. Old feed cursors resume chronologically when the request omits the toggle.
 - Explore, search, replies and user message lists retain their existing order.

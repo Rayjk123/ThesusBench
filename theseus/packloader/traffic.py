@@ -98,7 +98,7 @@ def traffic_section(stage_dir: Path) -> str:
         if spec.p95_of:
             scope = _names(spec.p95_of)
         elif spec.p95_by_name:
-            scope = "requests other than " + _names(sorted(spec.p95_by_name))
+            scope = "all requests combined"
         else:
             scope = "requests"
         lines.append(f"- Target: 95% of {scope} answered within {_n(spec.p95_ms)} ms.")
