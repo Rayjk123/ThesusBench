@@ -32,6 +32,14 @@ people are still using it.
 
 ## Results
 
+### Extended Twitter trial · 18 stages
+
+GPT-6.2 Sol passed **14 consecutive stages** in one unofficial continuous run.
+Private Likes rolled back during deployment. The agent continued with its own
+code and passed the last three stages, for **17 total passes**. The ID migration
+missed its load target despite passing the functional checks.
+[Results, deployment errors and scoring limits](docs/twitter18-trial.md)
+
 ### Follow-up with clarified requirements
 
 **GPT-6.2 Sol passed 5/5 Twitter stages** in one fresh, unofficial trial. It passed
