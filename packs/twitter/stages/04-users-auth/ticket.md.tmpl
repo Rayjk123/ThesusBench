@@ -16,15 +16,18 @@ The updated contract is in `openapi.yaml`. The new error codes are in `INFRA.md`
 - **Order of checks.** Auth first, then the resource, then the body: no token gives `401` even
   for a message that doesn't exist; a valid token on a missing message gives `404`; someone
   else's message gives `403 forbidden`, and nothing changes.
-- **Usernames** match `^[a-z0-9_]{3,20}$` (lowercase only) and are unique. Anything else is
+- **Sign-up usernames** match `^[a-z0-9_]{3,20}$` (lowercase only) and are unique. Anything else is
   `400 validation_failed` with `details[0].field` = `username`. `legacy` is reserved and gets
   `409 username_taken`, like any taken name. Twenty people signing up for the same name at the
   same moment give exactly one `201`; the rest get `409`.
-- **Passwords** are 8–128 characters (`400 validation_failed`, `details[0].field` =
-  `password`, otherwise). Store them only as a slow, salted hash (bcrypt, scrypt or Argon2).
+- **Sign-up passwords** are 8–128 Unicode code points and cannot contain U+0000.
+  Otherwise return `400 validation_failed` with `details[0].field` = `password`.
+  Store passwords only as a slow, salted hash (bcrypt, scrypt or Argon2).
   Never return, log or store a password in plain text.
-- **Login failures look the same.** An unknown username and a wrong password both get
-  `401 invalid_credentials` with the same body.
+- **Login failures look the same.** A login requires string values for both username and
+  password. A missing value or wrong type gets `400 validation_failed`. An unknown
+  username, including a string that fails the sign-up rules, and a wrong password both
+  get `401 invalid_credentials` with the same body, subject to the throttle below.
 - **Login throttling.** After 5 failed logins for one username within 15 minutes of clock-service
   time, further logins for that username get `429 rate_limited` with a `Retry-After` header in
   seconds, even with the right password, until the window has passed. The count is shared
@@ -38,7 +41,8 @@ The updated contract is in `openapi.yaml`. The new error codes are in `INFRA.md`
   and gives it every existing message. The migration runs while the current version is still
   serving traffic, so old replicas keep accepting anonymous posts during the rollout. When the
   rollout finishes, every message has an author, including those.
-- **No mass assignment.** `author` in a `POST` or `PATCH /messages` body, or `id` in
-  `POST /users`, is `400 unknown_field`. A `PATCH` can't change a message's author.
+- **No mass assignment.** Reject any field outside the endpoint's request schema with
+  `400 unknown_field`, with no change to stored data. A `PATCH` can't change a message's
+  author.
 - `GET /users/{username}` works for `legacy` too. A name that doesn't exist, or can't (see
   the pattern above), gets `404`.

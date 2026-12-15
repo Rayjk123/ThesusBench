@@ -172,6 +172,18 @@ pack's `packs/<pack>/INFRA.md` if it has one. Conventions the hidden tests depen
 across every endpoint (error envelope and codes, 413, 415, headers, clock) go in the
 pack fragment, not in a single stage's ticket.
 
+**Visible requirements and hidden tests.** Every graded behavior must follow from
+the ticket, the API contract available at that stage, the supplied infrastructure
+rules, or an earlier requirement still in force. Describe the input class and
+observable outcome. Keep test inputs, fixtures and scoring probes out of the
+candidate workspace. A general warning about hostile traffic cannot resolve a
+conflict between ignoring a request field and rejecting it.
+
+When adding a check, identify the rule that justifies it and check the nearest
+valid boundary too. If two reasonable readings predict different results, clarify
+the rule before using the check to compare agents. Preserve historical scores
+with their original inputs and report new trials separately.
+
 **OpenAPI slicing.** The loader takes stage N's `openapi.yaml`, removes every path,
 operation, parameter or schema property whose `x-theseus-since` is greater than N, or whose
 `x-theseus-until` (revision 6: the last stage it exists in, for what a later stage removes, e.g.
