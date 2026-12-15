@@ -73,9 +73,9 @@ def test_auth_stage_tokens_and_login_target(tmp_path):
     assert "95% of logins answered within 500 ms" in t
 
 
-def test_p95_except_named(tmp_path):
+def test_aggregate_p95_includes_named_buckets_without_explicit_scope(tmp_path):
     d = _stage(tmp_path, "01-a", 30, None, p95_by_name={"get": 500})
-    assert "95% of requests other than reads of one message answered within 50 ms" in traffic_section(d)
+    assert "95% of all requests combined answered within 50 ms" in traffic_section(d)
     assert "95% of reads of one message answered within 500 ms" in traffic_section(d)
 
 

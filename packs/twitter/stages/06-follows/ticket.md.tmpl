@@ -7,7 +7,7 @@ Let people follow each other. Show who follows an account and whom it follows, w
 - Sign in to follow or unfollow an account at `/users/{username}/follow`. Use PUT to follow and DELETE to unfollow. Both return 204 on success, including when the edge was already in the requested state.
 - The signed-in user owns the action. Extra body fields get 400 `unknown_field`. Unauthenticated writes get 401. Unknown usernames and paths with invalid usernames get 404. Following yourself gets 400 `validation_failed` with `username` as the first detail's field. The legacy account can be followed.
 - Concurrent follows of the same pair create one edge. Each profile returns integer `followers_count` and `following_count`. Both counts reflect changes within one second.
-- `GET /users/{username}/followers` and `GET /users/{username}/following` are public and return User objects in the stage 5 cursor envelope, newest follow first, with ties broken by the listed user's ID descending. Unfollowing and following again moves that user to the top.
+- `GET /users/{username}/followers` and `GET /users/{username}/following` are public and return Profile objects, including both counts for each listed account, in the stage 5 cursor envelope. List newest follows first and break ties by the listed account's ID descending. Unfollowing and following again moves that account to the top.
 - Follow lists use stage 5's limit, cursor validation and next-link rules. A cursor belongs to its list and username. Unknown or invalid usernames get 404.
 
 Existing users, messages, and message-list cursors must survive the rollout.

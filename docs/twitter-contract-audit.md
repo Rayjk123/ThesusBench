@@ -17,3 +17,29 @@ rule before using the case for scoring.
 Traffic, data sizes, latency targets, and error budgets come from the rendered
 Traffic section. Previous releases remain in the candidate's Git history so
 agents can consult rules that carry forward.
+
+## Stages 6–18
+
+The review compared each stage's feature, security and retirement checks,
+persistence expectations, and load rules with its ticket and OpenAPI contract.
+Earlier requirements still apply except where a later stage revises them.
+
+| Release | Rules reviewed | Candidate-facing clarification |
+| --- | --- | --- |
+| 6 · Follows | Idempotent writes, actor identity, counts, list ordering and persisted edges | Follow-list items are Profiles and include both counts. This resolves the ticket's reference to generic User objects. |
+| 7 · Home feed | Live graph and message visibility, cursor walks, prior global cursors, retired route | A Home cursor belongs to its viewer and list. Stage 5 cursor validation still applies. |
+| 8 · Likes | Session ownership, concurrent idempotency, live counts and deletion | Already specified. |
+| 9 · Bookmarks | Private scope, saved order, deletion, and retirement of likes | Already specified. |
+| 10 · Replies | Direct parents, nested replies, cursor scope, ownership and hard-delete unlinking | Already specified. |
+| 11 · Soft delete | Tombstone and leaf visibility, live replies, prohibited mutations | Already specified. |
+| 12 · Edit history | Exact time boundary, no-op edits, history pagination, owner access and deletion | Already specified across the ticket and API contract. |
+| 13 · Search | Word and hashtag matching, filter validation, cursor scope and live updates | Already specified. |
+| 14 · ULIDs | Canonical identifiers, replies, existing integer aliases, redirects and continued cursors | Already specified. |
+| 15 · Private likes | Author-only totals, live idempotent changes, deletion and retired data | Already specified. |
+| 16 · Blocks | Mutual visibility, hidden mutations, live private totals and restoration | A reply, like or bookmark write against a hidden message returns 404. |
+| 17 · Ranked feed | Ordering, pagination, old chronological cursors and invalid order | Chronological next links preserve the toggle. A cursor used with an incompatible order returns `invalid_cursor`. |
+| 18 · Celebrity feed | Follower visibility, restarts, delivery and per-operation latency | The ticket states the rules. The functional delivery check uses an ordinary account. Full-scale load measures celebrity posting and feed read latency and aggregate error rate, so that load result alone does not verify the five-second visibility promise at celebrity scale. |
+
+The generated Traffic section now makes it explicit that the aggregate p95
+includes all requests when the load specification has no `p95_of` filter.
+An operation with its own p95 target still contributes to the aggregate.
