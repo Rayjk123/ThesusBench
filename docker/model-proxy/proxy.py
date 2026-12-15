@@ -269,6 +269,23 @@ class Meter:
         self._check()
 
 
+def _local_tools_allowed(tools: Any) -> bool:
+    if not isinstance(tools, list):
+        return False
+    for tool in tools:
+        if not isinstance(tool, dict):
+            return False
+        kind = tool.get("type")
+        if kind in ("function", "custom"):
+            continue
+        if kind != "namespace" or not isinstance(tool.get("tools"), list):
+            return False
+        if any(not isinstance(child, dict) or child.get("type") not in ("function", "custom")
+               for child in tool["tools"]):
+            return False
+    return True
+
+
 def log(**kw: Any) -> None:
     sys.stdout.write(json.dumps({"ts": round(time.time(), 3), **kw}) + "\n")
     sys.stdout.flush()
@@ -340,9 +357,7 @@ def make_app(cfg: Config | None = None, transport: httpx.AsyncBaseTransport | No
                 pass
         if cfg.local_model is not None:
             tools = j.get("tools", []) if isinstance(j, dict) else []
-            if req_model != cfg.local_model or not isinstance(tools, list) or any(
-                not isinstance(t, dict) or t.get("type") not in ("function", "custom") for t in tools
-            ):
+            if req_model != cfg.local_model or not _local_tools_allowed(tools):
                 return _err(403, "permission_error", "Only the selected local model and client-side tools are allowed.",
                             cfg.provider)
         if req_model and cfg.budget_usd is not None and price_for(cfg.prices, req_model) is None:

@@ -81,3 +81,22 @@ continuous diagnostics. Ollama's Responses implementation supports a subset of t
 OpenAI API, so a CLI transport or tool serialization failure is evidence about scaffold
 compatibility and should be investigated before interpreting a horizon. On native Linux,
 the Docker Desktop host gateway used by the profile requires an equivalent local setup.
+
+### Structured file submissions
+
+The local Codex profile depends on Ollama returning structured tool calls. For a
+separate diagnostic that measures file generation without tools, start a fresh
+`--agent external` run with the same stage budget for each model. After
+`runs/<run-id>/stages/01/agent/EXTERNAL.md` appears, submit Stage 1 with:
+
+```bash
+uv run --locked python scripts/ollama-submit.py runs/<run-id> 1 qwen3-coder:30b
+```
+
+Repeat for each subsequent waiting stage with its stage number. Use a fresh
+run ID for `devstral:24b`. This scaffold sends the current contract and tracked
+candidate source to an installed model at the local Ollama endpoint. It writes
+complete files to the candidate and records the raw response and model digest
+in the stage's private evidence. Each model receives the same generation
+settings. These external-agent results are unofficial and use a different
+scaffold from the local Codex runs.

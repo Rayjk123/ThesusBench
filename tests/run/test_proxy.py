@@ -95,8 +95,10 @@ def test_local_ollama_only_allows_pinned_model_and_responses(setup):
     assert c.post("/api/pull", json={"model": model}).status_code == 404
     assert c.post("/v1/responses", json={"model": "model:cloud"}).status_code == 403
     assert c.post("/v1/responses", json={"model": model, "tools": [{"type": "mcp"}]}).status_code == 403
+    namespace = {"type": "namespace", "name": "local", "tools": [{"type": "mcp"}]}
+    assert c.post("/v1/responses", json={"model": model, "tools": [namespace]}).status_code == 403
     assert not log.exists()
-    assert c.post("/v1/responses", json={"model": model, "tools": [{"type": "function"}]}).status_code == 200
+    assert c.post("/v1/responses", json={"model": model, "tools": [{**namespace, "tools": [{"type": "function"}]}]}).status_code == 200
     assert len(_upstream(log)) == 1
     assert _meter(tmp)[0]["requested_model"] == model
 
