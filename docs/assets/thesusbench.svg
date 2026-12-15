@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160" role="img" aria-labelledby="title desc">
+  <title id="title">ThesusBench</title>
+  <desc id="desc">A sailing ship with one mint-green replacement plank above its hull.</desc>
+  <rect x="4" y="4" width="152" height="152" rx="36" fill="#14283f" stroke="#627b98" stroke-width="2"/>
+  <path d="M80 31v70" fill="none" stroke="#d9e8f5" stroke-width="4" stroke-linecap="round"/>
+  <path d="M72 38 42 84h30z" fill="#e8f4ff"/>
+  <path d="m88 50 24 34H88z" fill="#9db9d2"/>
+  <path d="M30 100h100l-12 15H46z" fill="#d4e4f3"/>
+  <path d="M50 120h64l-8 9H59z" fill="#8cabc9"/>
+  <path d="m114 89 16-8 4 8-16 8z" fill="#5ef2c1"/>
+  <path d="M33 136h94" fill="none" stroke="#5ef2c1" stroke-width="3" stroke-linecap="round"/>
+</svg>

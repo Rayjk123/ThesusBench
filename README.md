@@ -1,71 +1,99 @@
-# ThesusBench
+<p align="center">
+  <img src="docs/assets/thesusbench.svg" width="128" height="128" alt="ThesusBench sailing ship with a mint-green replacement plank">
+</p>
 
-ThesusBench measures whether agents can maintain a live backend across successive releases.
-The name comes from the Ship of Theseus. Each ticket can replace a plank by changing an
-endpoint, an identity format, a storage choice, or an earlier product decision. Code changes
-while the service keeps serving its users and honoring the guarantees they rely on.
+<h1 align="center">ThesusBench</h1>
+<p align="center"><strong>An open-source benchmark for AI coding agents maintaining a live service.</strong></p>
 
-A trial starts with one candidate repository and a production database. At each stage the
-agent receives a ticket and an API contract. The harness freezes the submission, grades it
-on a clean stack, then rolls it out while the older release is still serving traffic. It
-checks new behavior, regressions, deliberately retired behavior, and recorded data.
+<p align="center">
+  <a href="https://github.com/Rayjk123/ThesusBench/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/Rayjk123/ThesusBench/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="https://github.com/Rayjk123/ThesusBench/actions/workflows/full-tests.yml"><img alt="Docker test suite" src="https://github.com/Rayjk123/ThesusBench/actions/workflows/full-tests.yml/badge.svg"></a>
+  <a href="https://github.com/Rayjk123/ThesusBench/releases/tag/v0.1.0-rc.1"><img alt="Release v0.1.0-rc.1" src="https://img.shields.io/badge/release-v0.1.0--rc.1-2367b4"></a>
+  <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-237a58"></a>
+</p>
 
-## Try it
+## What it tests
 
-From a checkout, install [uv](https://docs.astral.sh/uv/) and use Python 3.12.
-Docker Desktop is the reference environment for the Docker commands below. Reference trials
-use built-in implementations and require no model credentials.
+Can a coding agent keep a service working as its requirements change? ThesusBench gives the
+agent a sequence of tickets and API contracts. At each stage, the evaluator tests the new
+code, rolls it out while the previous version is still serving traffic, and checks that
+existing data and behavior survive.
+
+The name comes from the Ship of Theseus. Every release replaces part of the service while
+people are still using it.
+
+| Twitter stage | What the agent ships |
+| --- | --- |
+| 1 · Messages | Post, read, edit, and delete short messages. |
+| 2 · Feed | List public messages newest first. |
+| 3 · Page numbers | Browse older messages by page and see the total count. |
+| 4 · Accounts | Add signup and login, protect edits and deletes, and migrate existing posts. |
+| 5 · Load more | Replace page numbers with cursors and add a feed for each author. |
+
+## Results
+
+| Reference validation for Twitter Stages 1–5 | Result |
+| --- | --- |
+| Full runs from fresh state | **5/5 on all three runs** |
+| Deliberately broken implementations caught | **30/30** |
+| Clean-stack tests | **Three agreeing runs per stage** |
+| Runner | One macOS host using Docker Desktop |
+
+The reference results establish how the evaluator behaved on working and deliberately
+broken apps. Model scores are pending. Independent reproduction on a second host is
+pending. The public release includes the frozen source, checksums, and evidence that you
+can use to reconstruct the result. [Download v0.1.0-rc.1](https://github.com/Rayjk123/ThesusBench/releases/tag/v0.1.0-rc.1)
+
+## Quickstart
+
+Install [uv](https://docs.astral.sh/uv/) and start Docker Desktop. The example uses the
+included reference implementation and needs no model credentials.
 
 ```bash
+git clone --branch v0.1.0-rc.1 https://github.com/Rayjk123/ThesusBench.git
+cd ThesusBench
 uv sync --locked --all-extras --python 3.12
-uv run --locked pytest -q -m 'not docker'
-uv run --locked theseus run twitter --stages 1-3 --agent reference --run-id rn-quickstart
+uv run --locked theseus run twitter --stages 1 --agent reference --run-id rn-quickstart
 ```
 
-The run writes `runs/rn-quickstart/report.html`, structured results, and checkpoints.
-For a quick diagnostic without seeding or load, pass `--no-seed --no-load` and choose a
-different run ID. These omissions make the result unofficial.
-
-## Pick a track
-
-| Track | What it measures |
-| --- | --- |
-| Continuous | The agent inherits its own code and production data. **Horizon** is the last stage in the consecutive passing prefix. |
-| Forked | The agent starts from a reference predecessor and its stored state. This tests a transition from a known starting point. Report forked scores separately. |
-| Reference validation | Known-good submissions repeat clean-stack checks. Deliberately broken implementations, called mutants, exercise the verifier. |
-
-In the continuous track, agents may read earlier stage tickets and API contracts through
-their candidate repository's Git history. The harness commits the current ticket and
-contract at the start of each stage. Official trials restrict agents to the supplied
-workspace and tools.
-
-Use the first command after the quickstart has produced a Stage 2 checkpoint.
+Open `runs/rn-quickstart/report.html`. Use a new run ID for subsequent runs. To try all
+five releases in order, change `--stages 1` to `--stages 1-5`. To reconstruct the
+published results, extract the evidence archive in the tagged checkout and run the
+following command.
 
 ```bash
-uv run --locked theseus run twitter --from 3 --stages 3 --agent reference --run-id rn-fork-example
-uv run --locked theseus validate-pack twitter --stages 1-5 --repeat 3 --jobs 1 --run-id vp-local
+uv run --locked --python 3.12 python scripts/verify-release.py evidence dec14b
 ```
 
-## Inspect a result
+## How scoring works
 
-| Artifact | What it records |
+A continuous trial carries forward the agent's own code and production database.
+**Horizon** is the last stage in the uninterrupted sequence of passes. For example, if
+an agent passes the first two stages and fails the third, its horizon is **2/5**.
+The detailed report also covers load, rollout behavior, and persistence.
+
+A forked trial starts from a reference checkpoint to diagnose one transition. Compare
+those results separately. In continuous trials, prior tickets and contracts remain
+available in the candidate's Git history. [Pack and harness contract](CONTRACTS.md)
+
+| Artifact | Contents |
 | --- | --- |
-| `run.json` | Run configuration, seed, input fingerprints, and horizon. |
-| `results/NN.json` and `results/NN.tests.json` | Stage verdict, suite totals, and individual test outcomes. |
+| `run.json` | Configuration, seed, input fingerprints, and horizon. |
+| `results/NN.json` and `results/NN.tests.json` | Stage verdict and individual test outcomes. |
 | `stages/NN/` | Lifecycle steps, rollout observations, and load evidence. |
-| `validate/report.json` | Reference, mutant, and repeat checks for a pack validation run. |
+| `validate/report.json` | Reference, mutant, and repeat checks for pack validation. |
 
-## Release status
+The first release scores Twitter Stages 1–5. The repository also has development
+snapshots through Stage 18. [Release gates](docs/release-readiness.md)
 
-The first release candidate is **Twitter Stages 1–5**, covering continuous data,
-authentication, and a pagination reversal. The repository also includes development
-stages through Stage 18. Release validation and independent reproduction are pending.
-Comparative leaderboard results require repeated official agent trials.
+## Contributing
 
-[Release recommendation and gates](docs/release-readiness.md) · [Pack and harness contract](CONTRACTS.md) · [Project spec](docs/main-spec.md)
+Share reproducible issues on the [issue tracker](https://github.com/Rayjk123/ThesusBench/issues).
+Include the commit, stage, run configuration, and sanitized output. For changes, run
+`uv run --locked pytest -q -m 'not docker'` before opening a pull request.
+[Project spec](docs/main-spec.md)
 
 ## License
 
-The [MIT License](LICENSE) covers the project's original code, documentation, and
-benchmark task data in `packs/`, including tickets, contracts, tests, and fixtures.
-Third-party dependencies retain their own licenses.
+The original code, documentation, and benchmark task data are available under the
+[MIT License](LICENSE). Third-party dependencies retain their own licenses.
