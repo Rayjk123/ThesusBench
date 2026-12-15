@@ -11,6 +11,13 @@
     "credentials"
   ],
   "additionalProperties": false,
+  "allOf": [
+    {
+      "if": { "properties": { "name": { "const": "ollama" } } },
+      "then": { "properties": { "credentials": { "maxItems": 0 } } },
+      "else": { "properties": { "credentials": { "minItems": 1 } } }
+    }
+  ],
   "properties": {
     "name": {
       "type": "string",
@@ -80,7 +87,6 @@
     "credentials": {
       "description": "Read from the harness environment (then <harness>/.env) in order; the first one set wins.",
       "type": "array",
-      "minItems": 1,
       "items": {
         "type": "object",
         "required": [

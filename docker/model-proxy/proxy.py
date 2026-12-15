@@ -67,6 +67,7 @@ class Config:
     out_dir: Path = Path("/out")
     allowed_prefixes: tuple[str, ...] = ("/v1/",)
     oauth_beta: str = "oauth-2025-04-20"
+    local_model: str | None = None
 
     @classmethod
     def from_env(cls, env: dict[str, str] | None = None) -> "Config":
@@ -84,6 +85,7 @@ class Config:
             out_dir=Path(e.get("OUT_DIR", "/out")),
             allowed_prefixes=tuple(p for p in e.get("ALLOWED_PREFIXES", "/v1/").split(",") if p),
             oauth_beta=e.get("OAUTH_BETA", "oauth-2025-04-20").strip(),
+            local_model=e.get("LOCAL_MODEL"),
         )
 
 
@@ -267,6 +269,23 @@ class Meter:
         self._check()
 
 
+def _local_tools_allowed(tools: Any) -> bool:
+    if not isinstance(tools, list):
+        return False
+    for tool in tools:
+        if not isinstance(tool, dict):
+            return False
+        kind = tool.get("type")
+        if kind in ("function", "custom"):
+            continue
+        if kind != "namespace" or not isinstance(tool.get("tools"), list):
+            return False
+        if any(not isinstance(child, dict) or child.get("type") not in ("function", "custom")
+               for child in tool["tools"]):
+            return False
+    return True
+
+
 def log(**kw: Any) -> None:
     sys.stdout.write(json.dumps({"ts": round(time.time(), 3), **kw}) + "\n")
     sys.stdout.flush()
@@ -312,7 +331,10 @@ def make_app(cfg: Config | None = None, transport: httpx.AsyncBaseTransport | No
     async def proxy(request: Request) -> Response:
         t0 = time.monotonic()
         path = request.url.path
-        if not any(path.startswith(p) for p in cfg.allowed_prefixes):
+        local_path_allowed = path == "/v1/responses" and request.method == "POST" and not request.url.query
+        if (cfg.local_model is not None and not local_path_allowed) or not any(
+            path.startswith(p) for p in cfg.allowed_prefixes
+        ):
             log(method=request.method, path=path, status=404, note="path not allowed")
             return _err(404, "not_found_error", "theseus model proxy: path not allowed", cfg.provider)
         if meter.exhausted_reason:
@@ -326,12 +348,18 @@ def make_app(cfg: Config | None = None, transport: httpx.AsyncBaseTransport | No
             return _err(503, "api_error", "theseus model proxy: credential not loaded", cfg.provider)
         body = await request.body()
         req_model = None
+        j = None
         if body and request.headers.get("content-type", "").startswith("application/json"):
             try:
                 j = json.loads(body)
                 req_model = j.get("model") if isinstance(j, dict) else None
             except ValueError:
                 pass
+        if cfg.local_model is not None:
+            tools = j.get("tools", []) if isinstance(j, dict) else []
+            if req_model != cfg.local_model or not _local_tools_allowed(tools):
+                return _err(403, "permission_error", "Only the selected local model and client-side tools are allowed.",
+                            cfg.provider)
         if req_model and cfg.budget_usd is not None and price_for(cfg.prices, req_model) is None:
             log(method=request.method, path=path, status=400, model=req_model, note="unpriced model")
             return _err(400, "invalid_request_error",
@@ -339,6 +367,8 @@ def make_app(cfg: Config | None = None, transport: httpx.AsyncBaseTransport | No
                         "budget can't be enforced", cfg.provider)
 
         headers = {k: v for k, v in request.headers.items() if k.lower() not in DROP_REQ}
+        if cfg.local_model is not None:
+            headers = {"content-type": "application/json"}
         headers["accept-encoding"] = "identity"
         if cfg.provider == "anthropic":
             if cfg.cred_kind == "subscription_token":
@@ -376,6 +406,7 @@ def make_app(cfg: Config | None = None, transport: httpx.AsyncBaseTransport | No
                 u = tracker.usage
                 model = tracker.model or req_model
                 rec = {"ts": round(time.time(), 3), "path": path, "model": model, "status": up.status_code,
+                       "requested_model": req_model, "response_model": tracker.model,
                        "stream": tracker.sse, "input": u["input"], "output": u["output"],
                        "cache_read": u["cache_read"], "cache_write": u["cache_write"],
                        "usd": cost_usd(price_for(cfg.prices, model), u) if tracker.seen else 0.0,

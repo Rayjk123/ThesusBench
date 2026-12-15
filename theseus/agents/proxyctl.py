@@ -58,7 +58,8 @@ def _rm_network(name: str) -> None:
 
 def start(name: str, agent_network: str, profile: dict[str, Any], cred: Credential, out_dir: Path,
           budget_tokens: int | None = None, budget_usd: float | None = None,
-          upstream: str | None = None, extra_networks: tuple[str, ...] = ()) -> ProxyHandle:
+          upstream: str | None = None, extra_networks: tuple[str, ...] = (),
+          local_model: str | None = None) -> ProxyHandle:
     """Start the proxy container `name` and load the credential. Returns once it's healthy."""
     api = profile["model_api"]
     upstream = upstream or f"https://{api['host']}"
@@ -74,6 +75,8 @@ def start(name: str, agent_network: str, profile: dict[str, Any], cred: Credenti
         "PRICES_JSON": json.dumps(load_prices(api["provider"])),
         "OUT_DIR": "/out",
     }
+    if local_model is not None:
+        env["LOCAL_MODEL"] = local_model
     if "THESEUS_PROXY_OAUTH_BETA" in os.environ:   # experiments only: which beta value OAuth needs
         env["OAUTH_BETA"] = os.environ["THESEUS_PROXY_OAUTH_BETA"]
     if budget_tokens is not None:

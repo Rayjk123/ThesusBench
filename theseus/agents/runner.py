@@ -12,12 +12,12 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
-from theseus.agents import images, proxyctl, usage
+from theseus.agents import images, ollama, proxyctl, usage
 from theseus.agents.api import AgentResult, Budget
 from theseus.agents.credentials import Credential, missing_message, resolve
 from theseus.agents.profiles import fill, load
 from theseus.env import dockercli as d
-from theseus.env.endpoints import BUILD_ENV, CONTROL_API_HOST, CONTROL_API_PORT, LB_HOST, LB_PORT
+from theseus.env.endpoints import BUILD_ENV, CONTROL_API_HOST, CONTROL_API_PORT
 
 PROMPT = Path(__file__).resolve().parent / "prompt.md"
 PROXY_URL = "http://model-proxy:8090"
@@ -25,6 +25,8 @@ PROXY_URL = "http://model-proxy:8090"
 # uses them is never official.
 UPSTREAM_ENV, UPSTREAM_NET_ENV = "THESEUS_MODEL_UPSTREAM", "THESEUS_MODEL_UPSTREAM_NETWORK"
 MODEL_ENV = "THESEUS_AGENT_MODEL"
+OLLAMA_PROFILE = "ollama"
+OLLAMA_MARKER = Credential("OLLAMA_LOCAL", "local_endpoint", "no credential required", "ollama-proxy-marker")
 
 
 def render_prompt(workdir: str, control_api: str, lb: str) -> str:
@@ -73,27 +75,39 @@ def _write_result(out_dir: Path, r: AgentResult, extra: dict[str, Any] | None = 
 
 def run_container(profile: dict[str, Any], repo: Path, network: str, run: str, stage: int, budget: Budget,
                   out_dir: Path, prompt: str) -> AgentResult:
-    cred = resolve(profile)
+    local = profile["name"] == OLLAMA_PROFILE
+    cred = OLLAMA_MARKER if local else resolve(profile)
     t0 = time.monotonic()
     if cred is None:
         return _write_result(out_dir, AgentResult("error", 0.0, None, None, None, None, None, True,
                                                   missing_message(profile)))
     upstream = os.environ.get(UPSTREAM_ENV) or None
     extra_nets = tuple(n for n in [os.environ.get(UPSTREAM_NET_ENV)] if n)
+    model = model_for(profile)
+    local_model = None
+    if local:
+        try:
+            if budget.usd is not None:
+                raise ValueError("Local Ollama requires --usd 0. Use the time and token budgets.")
+            local_model = ollama.inspect_model(model)
+        except ValueError as exc:
+            return _write_result(out_dir, AgentResult("error", 0.0, None, None, None, None, None, False, str(exc)))
+        upstream, extra_nets = ollama.UPSTREAM, ()
     agent_img = images.ensure_agent_image(profile)
+    agent_image_id = d.image_id(agent_img)
     tag = f"{run}-s{stage:02d}"
     proxy = proxyctl.start(f"{tag}-model-proxy", network, profile, cred, out_dir,
                            budget_tokens=budget.tokens, budget_usd=budget.usd, upstream=upstream,
-                           extra_networks=extra_nets)
+                           extra_networks=extra_nets, local_model=model if local else None)
     name = f"{tag}-agent"
-    model = model_for(profile)
     argv = fill(profile["command"], prompt=prompt, model=model)
     env = agent_env(profile, cred)
     transcript = out_dir / "transcript.jsonl"
     stopped, msg, rc = "done", "", None
     try:
+        proxy_image_id = d.image_id(images.proxy_image_tag())
         with open(transcript, "wb") as so, open(out_dir / "agent.stderr.log", "wb") as se:
-            p = subprocess.Popen(["docker", *_docker_run_args(name, network, agent_img, env, profile, repo, "/work"),
+            p = subprocess.Popen(["docker", *_docker_run_args(name, network, agent_image_id, env, profile, repo, "/work"),
                                   *argv], stdout=so, stderr=se, stdin=subprocess.DEVNULL, env=d.docker_env())
             while True:
                 rc = p.poll()
@@ -124,13 +138,17 @@ def run_container(profile: dict[str, Any], repo: Path, network: str, run: str, s
                     m["output"], m["usd"] if not m["unpriced"] else None, cred.kind, transcript,
                     official=upstream is None, message=msg)
     return _write_result(out_dir, r, {"profile": profile["name"], "model": model, "meter": m, "exit_code": rc,
-                                      "mode": "container"})
+                                      "mode": "container", "agent_image_id": agent_image_id,
+                                      "proxy_image_id": proxy_image_id, "local_model": local_model})
 
 
 def run_host(profile: dict[str, Any], repo: Path, stage: int, budget: Budget, out_dir: Path,
              prompt: str) -> AgentResult:
     """--unsandboxed: the profile's command on this machine, loading only the repo's own
     settings (profile `host` section). No proxy: cost comes from the usage parser."""
+    if profile["name"] == OLLAMA_PROFILE:
+        return _write_result(out_dir, AgentResult("error", 0.0, None, None, None, None, None, False,
+                                                  "Use the container runner for the local Ollama profile."))
     t0 = time.monotonic()
     host = profile.get("host") or {}
     cfg_dir = out_dir / "host-config"
@@ -174,25 +192,34 @@ def check(agent: str) -> tuple[bool, str]:
     from theseus.env.stack import runs_dir
 
     profile = load(agent)
-    cred = resolve(profile)
+    local = agent == OLLAMA_PROFILE
+    cred = OLLAMA_MARKER if local else resolve(profile)
     if cred is None:
         return False, missing_message(profile)
     chk = profile.get("check")
     if not chk:
         return False, f"profile {agent!r} has no `check` section"
+    model = os.environ.get("THESEUS_CHECK_MODEL") or chk.get("model") or model_for(profile)
+    if local:
+        try:
+            ollama.inspect_model(model)
+        except ValueError as exc:
+            return False, str(exc)
     tag = f"theseus-check-{uuid.uuid4().hex[:8]}"
     out = runs_dir() / "_agent-check" / f"{agent}-{time.strftime('%Y%m%dT%H%M%S')}"
     out.mkdir(parents=True, exist_ok=True)
     d.run(["network", "create", "--internal", "--label", "theseus.role=agent-check", tag], timeout=60)
     upstream = os.environ.get(UPSTREAM_ENV) or None
     extra = tuple(n for n in [os.environ.get(UPSTREAM_NET_ENV)] if n)
+    if local:
+        upstream, extra = ollama.UPSTREAM, ()
     proxy = None
     p = subprocess.CompletedProcess([], 1, "", "proxy did not start")
     try:
-        proxy = proxyctl.start(f"{tag}-proxy", tag, profile, cred, out, budget_tokens=200_000, budget_usd=0.25,
-                               upstream=upstream, extra_networks=extra)
+        proxy = proxyctl.start(f"{tag}-proxy", tag, profile, cred, out, budget_tokens=200_000,
+                               budget_usd=None if local else 0.25, upstream=upstream,
+                               extra_networks=extra, local_model=model if local else None)
         img = images.ensure_agent_image(profile)
-        model = os.environ.get("THESEUS_CHECK_MODEL") or chk.get("model") or model_for(profile)
         argv = fill(chk["command"], model=model, prompt="Reply with exactly the word OK.")
         env = agent_env(profile, cred)
         try:

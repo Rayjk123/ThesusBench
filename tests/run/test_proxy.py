@@ -82,6 +82,25 @@ def test_openai_responses_and_chat(setup):
     assert (m[0]["input"], m[0]["cache_read"], m[0]["output"]) == (21, 100, 7)
     assert m[0]["usd"] == pytest.approx((21 * 0.10 + 100 * 0.01 + 7 * 0.50) / 1e6)
     assert (m[1]["input"], m[1]["cache_read"], m[1]["output"]) == (21, 100, 7)
+    assert m[0]["requested_model"] == "gpt-6-luna"
+    assert m[0]["response_model"] == "gpt-6-luna"
+
+
+def test_local_ollama_only_allows_pinned_model_and_responses(setup):
+    make, log, tmp = setup
+    model = "qwen3-coder:30b"
+    c, _ = make(provider="openai", local_model=model)
+    assert c.get("/v1/models").status_code == 404
+    assert c.post("/v1/responses?x=1", json={"model": model}).status_code == 404
+    assert c.post("/api/pull", json={"model": model}).status_code == 404
+    assert c.post("/v1/responses", json={"model": "model:cloud"}).status_code == 403
+    assert c.post("/v1/responses", json={"model": model, "tools": [{"type": "mcp"}]}).status_code == 403
+    namespace = {"type": "namespace", "name": "local", "tools": [{"type": "mcp"}]}
+    assert c.post("/v1/responses", json={"model": model, "tools": [namespace]}).status_code == 403
+    assert not log.exists()
+    assert c.post("/v1/responses", json={"model": model, "tools": [{**namespace, "tools": [{"type": "function"}]}]}).status_code == 200
+    assert len(_upstream(log)) == 1
+    assert _meter(tmp)[0]["requested_model"] == model
 
 
 def test_budget_cutoff_tokens(setup):
