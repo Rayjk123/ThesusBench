@@ -6,3 +6,4 @@ Keep posting and reading fast as the largest account grows past 200,000 follower
 - Both feed orders keep their visibility, pagination, follow, unfollow and block behavior. New followers can see a large account's older messages.
 - Background work must survive replica restarts. A paused or restarted process cannot lose a visible post or create duplicate feed entries.
 - The load test measures celebrity writes at 200 ms p95 and feed reads at 50 ms p95. The seed includes one account followed by 200,001 other accounts, while retaining the previous graph.
+- Before timed traffic, the evaluator checks a sample of five existing followers of the seeded celebrity. For each follower it creates a new post and checks its ID in both feed orders. Both must show the post within five seconds of acknowledgment. A missed deadline fails the functional checks even when latency targets pass.

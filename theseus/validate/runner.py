@@ -86,7 +86,8 @@ def _stack_name(rid: str, tag: str) -> str:
     return f"{rid}-{tag}".replace("_", "-")[:60]
 
 
-def _up(ctx: Ctx, stack: str, image: str, role: str) -> Path:
+def _up(ctx: Ctx, stack: str, image: str, role: str, stage: int) -> Path:
+    ctx.steps.configure_services(stack, load_pack(ctx.cfg.pack).stage(stage).services)
     with ctx.lock:
         ctx.live_stacks.add(stack)
     try:
@@ -218,7 +219,7 @@ def flake_job(ctx: Ctx, run_dir: Path | None, n: int, i: int) -> dict[str, Any]:
     image = reference_image(ctx, run_dir, n, d)
     stack = _stack_name(ctx.cfg.run_id, f"f{nn(n)}r{i}")
     try:
-        ep = _up(ctx, stack, image, "clean")
+        ep = _up(ctx, stack, image, "clean", n)
         o = _grade(ctx, n, ep, d / "results", CLEAN_SUITES, f"reference-{nn(n)}-run{i}", d / "grade")
     finally:
         _down(ctx, stack)
@@ -240,7 +241,7 @@ def mutant_job(ctx: Ctx, m: Mutant) -> dict[str, Any]:
     stack = _stack_name(ctx.cfg.run_id, f"m-{m.name}")
     t0 = time.monotonic()
     try:
-        ep = _up(ctx, stack, tag, "clean")
+        ep = _up(ctx, stack, tag, "clean", n)
         o = _grade(ctx, n, ep, d / "results", CLEAN_SUITES, f"mutant-{m.name}", d / "grade")
         rec["grader_errors"] = o.errors
         if any(".persistence." in g for g in m.expect_failing):
@@ -304,7 +305,7 @@ def load_mutant_job(ctx: Ctx, m: Mutant) -> dict[str, Any]:
     tag = mutant_image(ctx, m, d)
     stack = _stack_name(ctx.cfg.run_id, f"l-{m.name}")
     try:
-        _up(ctx, stack, tag, "production")
+        _up(ctx, stack, tag, "production", n)
         # This stack starts on the mutant's own API version. Earlier seed writers
         # may use endpoints or authentication rules that have since been retired.
         seeded = ctx.steps.seed(stack, stage, d / "seed")
@@ -350,7 +351,7 @@ def rollout_mutant_job(ctx: Ctx, m: Mutant, run_dir: Path | None) -> dict[str, A
         base_image = reference_image(ctx, run_dir, prev, d)
     stack = _stack_name(ctx.cfg.run_id, f"r-{m.name}")
     try:
-        _up(ctx, stack, base_image, "production")
+        _up(ctx, stack, base_image, "production", prev)
         snap = ctx.steps.snapshot_dir(stack, "reference-base")
         if snap.exists():
             shutil.rmtree(snap)
@@ -358,6 +359,7 @@ def rollout_mutant_job(ctx: Ctx, m: Mutant, run_dir: Path | None) -> dict[str, A
         shutil.copytree(ck, snap, ignore=shutil.ignore_patterns("ledger.jsonl", "checkpoint.json",
                                                                  "seed_state.json"))
         ctx.steps.restore(stack, "reference-base")
+        ctx.steps.configure_services(stack, pack.stage(n).services)
         r = ctx.steps.rollout(stack, tag, pack.stage(prev).dir, d)
         info = _read(d / "rollout.json") or {}
         persistence = None

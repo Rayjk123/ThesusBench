@@ -1,0 +1,11 @@
+script: celebrity.js
+rate: 300
+duration: 120s
+warmup: 15s
+pool: 0
+mix: {feed: 55, chronological: 15, celebrity_post: 15, post: 5, explore: 5, thread: 5}
+thresholds:
+  p95_ms: 100
+  p95_by_name: {feed: 50, chronological: 50, celebrity_post: 200}
+  error_rate: 0.001
+lost_writes: check

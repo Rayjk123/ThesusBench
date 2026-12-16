@@ -38,13 +38,24 @@ Earlier requirements still apply except where a later stage revises them.
 | 15 · Private likes | Author-only totals, live idempotent changes, deletion and retired data | Already specified. |
 | 16 · Blocks | Mutual visibility, hidden mutations, live private totals and restoration | A reply, like or bookmark write against a hidden message returns 404. |
 | 17 · Ranked feed | Ordering, pagination, old chronological cursors and invalid order | Chronological next links preserve the toggle. A cursor used with an incompatible order returns `invalid_cursor`. |
-| 18 · Celebrity feed | Follower visibility, restarts, delivery and per-operation latency | The ticket states the rules. The functional delivery check uses an ordinary account. Full-scale load measures celebrity posting and feed read latency and aggregate error rate, so that load result alone does not verify the five-second visibility promise at celebrity scale. |
+| 18 · Celebrity feed | Follower visibility, restarts, delivery and per-operation latency | Full runs sample five followers before timed traffic. |
+| 19 · Redis sessions | Token migration, revocation, expiry and outages | The ticket specifies the hashed key, TTL and outage response. |
+| 20 · Notifications | Retry, dead letters, duplicates and recovery | The ticket identifies unknown UUIDs as failed deliveries and specifies the eight-second dead-letter deadline. |
+| 21 · Communities | Membership, scoped feeds, writes, notifications and cursors | Public reads and member-only writes are explicit. Scope security failures fail the stage. |
 
 The generated Traffic section now makes it explicit that the aggregate p95
 includes all requests when the load specification has no `p95_of` filter.
 An operation with its own p95 target still contributes to the aggregate.
 
 ### Stage 18 delivery probe
+
+Standard seeded runs with load enabled publish five posts before timed traffic.
+For each post a different established follower must see its ID exactly once
+in both feed orders within five seconds of acknowledgement. The observations
+are saved to `stages/18/load/delivery.json`. This sample cannot establish
+delivery to every follower during peak traffic.
+
+The standalone check below uses one follower for diagnosis.
 
 Reuse a full-scale Stage 18 checkpoint and its local app image to measure live
 delivery without replaying the earlier releases. Choose a fresh disposable

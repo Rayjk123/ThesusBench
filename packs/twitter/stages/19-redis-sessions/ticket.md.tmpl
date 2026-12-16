@@ -1,0 +1,10 @@
+# Stage 19: Move bearer sessions to Redis
+
+Move session storage to the shared Redis service at `REDIS_URL`. Keep account records and failed-login throttling in their existing stores. Keep the existing bearer-token, sign-in, expiration and logout API.
+
+- On the live upgrade, old and new replicas may serve together. A login or logout on either version must have the same effect on the other. Activate Redis as the session authority once the old replicas have left rotation. On a fresh install, activate it as soon as the deployment is ready. The harness exposes the replica name in `REPLICA` and the replica count in `REPLICA_COUNT`.
+- Previously issued, unexpired tokens keep their original expiration. Expired and revoked tokens stay invalid. You may migrate existing sessions lazily on first use. After migration, Redis alone holds the session, and deleting its key must invalidate the token.
+- Redis keys use `twitter:session:<lowercase SHA-256 hex of the bearer token>`. Each key has a TTL bounded by the session's remaining life, rounded up to seconds. Never store or log the bearer token itself. The harness clock still determines whether a token is expired, even when it advances faster than Redis wall time.
+- After cutover, the login response means the session is available on every replica. A successful logout immediately revokes that token on every replica and leaves the account's other sessions intact. Redis and application restarts preserve live sessions and revocations.
+- During Redis downtime after cutover, session operations that require Redis return HTTP 503 with error code `session_unavailable`. Anonymous reads and account creation still work. Authentication recovers on the same tokens when Redis returns.
+- The celebrity feed still supports accounts with more than 200,000 followers. Ordinary posts retain next-request freshness, and celebrity posts appear within five seconds. Both feed orders keep their visibility, pagination, follow, unfollow and block rules. Pending feed delivery survives restarts.

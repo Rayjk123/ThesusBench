@@ -1,0 +1,11 @@
+--- a/app.py
++++ b/app.py
+@@ -496,7 +496,7 @@
+         attempt = message.headers.get("notification-attempt", 0)
+         if type(attempt) is not int or attempt < 0:
+             attempt = 0
+-        target = NOTIFICATION_RETRY_QUEUE if attempt < 2 else NOTIFICATION_DEAD_QUEUE
++        target = NOTIFICATION_RETRY_QUEUE if attempt < 1 else NOTIFICATION_DEAD_QUEUE
+         try:
+             await publish_notification(channel, target, message.body, {"notification-attempt": attempt + 1})
+         except Exception:

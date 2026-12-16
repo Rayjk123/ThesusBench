@@ -89,14 +89,16 @@ def test_persistence_expect(n, stage_dir):
 
 def test_mutants_yaml_shape():
     mutants = yaml.safe_load((PACK / "mutants" / "mutants.yaml").read_text())
-    assert len(mutants) == 82
+    assert len(mutants) == 85
+    stage_ids = {f"{n:02d}" for n, _ in STAGES}
     for m in mutants:
         assert {"name", "base", "expect_failing"} <= set(m) <= {"name", "base", "expect_failing", "caught_by"}
         assert m["expect_failing"] or m.get("caught_by") in ("load", "rollout")
         assert (PACK / "reference" / m["base"] / "Dockerfile").exists()
         assert (PACK / "mutants" / f"{m['name']}.patch").exists()
         for tid in m["expect_failing"]:
-            assert tid[:3] in ("01.", "02.", "03.", "04.", "05.", "06.", "07.", "08.", "09.", "10.", "11.", "12.", "13.", "14.", "15.", "16.", "17.", "18.") and tid[:2] <= m["base"], tid
+            stage_id, separator, test_id = tid.partition(".")
+            assert separator and test_id and stage_id in stage_ids and int(stage_id) <= int(m["base"]), tid
 
 
 @pytest.mark.parametrize("m", yaml.safe_load((PACK / "mutants" / "mutants.yaml").read_text()),

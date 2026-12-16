@@ -17,7 +17,10 @@ OP_WORDS = {"get": "read one message", "post": "create", "patch": "edit",
             "delete": "delete", "list": "list", "login": "log in",
             "walk": "load more (next page with a cursor)", "user_list": "list one user's messages",
             "profile": "read a profile", "follow_list": "read a follow list",
-            "feed": "read the home feed", "explore": "read Explore"}
+            "feed": "read the home feed", "explore": "read Explore", "notifications": "read the inbox",
+            "community_post": "post to a community", "community_reply": "reply in a community",
+            "community_explore": "read community Explore", "community_feed": "read a community feed",
+            "community_notifications": "read a community inbox"}
 NAME_WORDS = {"get": "reads of one message", "post": "creates", "patch": "edits",
               "delete": "deletes", "list": "list requests", "login": "logins",
               "walk": "cursor pages up to page 99", "walk_deep": "cursor pages 100 and deeper",

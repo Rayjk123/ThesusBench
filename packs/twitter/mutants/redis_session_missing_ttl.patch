@@ -1,0 +1,12 @@
+--- a/app.py
++++ b/app.py
+@@ -938,8 +938,7 @@
+
+
+ def save_session(th: bytes, uid: int, expires: datetime, now: datetime) -> None:
+-    ttl = max(1, math.ceil((expires - now).total_seconds()))
+-    session_store.set(session_key(th), json.dumps([uid, to_micros(expires)]), ex=ttl)
++    session_store.set(session_key(th), json.dumps([uid, to_micros(expires)]))
+
+
+ def all_session_replicas_ready() -> bool:

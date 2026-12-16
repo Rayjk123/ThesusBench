@@ -200,6 +200,10 @@ def lost_write_candidates(raw: Raw) -> list:
     for r in raw.pool + raw.records:
         if r.get("n") in ("pool", "post", "reply", "celebrity_post") and r.get("s") == 201 and r.get("id") is not None:
             created.append(r["id"])
+        elif r.get("n") in ("community_post", "community_reply") and r.get("s") == 201:
+            if not r.get("community") or not r.get("id"):
+                raise ValueError("Acknowledged community write lacks its scope or ID")
+            created.append((r["community"], r["id"]))
         elif r.get("n") == "delete" and r.get("id") is not None:
             deleted.add(_key(r["id"]))
     seen, out = set(), []

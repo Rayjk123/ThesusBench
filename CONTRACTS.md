@@ -469,3 +469,14 @@ Use `Expect.paginated_item` for a record that must remain present in a growing c
 The grader follows relative `links.next` URLs and matches one item against the supplied
 fields. It fails for missing items, cyclic links, or a walk beyond 1,000 pages. The ordinary
 `body_subset` list comparison still checks exact length and order for snapshot records.
+
+### Optional services
+
+Twitter adds Redis at Stage 19 (`REDIS_URL`) and RabbitMQ at Stage 20
+(`AMQP_URL`). The harness brings up the declared services before replacing
+replicas and preserves their data across checkpoints. Apps can use
+`REPLICA_COUNT` to check peer readiness during an upgrade.
+
+Serial grader tests can use the `services` fixture to stop and start optional
+services, inspect Redis keys and publish or retrieve RabbitMQ messages.
+Tests that simulate downtime must restore the service in a finally block.

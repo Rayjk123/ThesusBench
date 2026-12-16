@@ -17,7 +17,9 @@ def http_getter(lb: str, timeout_s: float = 10) -> tuple[Getter, Callable[[], No
                           limits=httpx.Limits(max_connections=32, max_keepalive_connections=32))
 
     def get(i) -> int:
-        return client.get(f"/messages/{urllib.parse.quote(str(i), safe='')}").status_code
+        scope, mid = i if isinstance(i, tuple) else (None, i)
+        params = {"community": scope} if scope is not None else None
+        return client.get(f"/messages/{urllib.parse.quote(str(mid), safe='')}", params=params).status_code
 
     return get, client.close
 

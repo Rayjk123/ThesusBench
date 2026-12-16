@@ -97,3 +97,18 @@ stages:
     title: Celebrity feed fan-out
     contradiction: {type: infrastructure_move, of: [7, 17]}
     services: [postgres, mongo]
+  - number: 19
+    slug: redis-sessions
+    title: Move active sessions to Redis
+    contradiction: {type: infrastructure_move, of: [4]}
+    services: [postgres, mongo, redis]
+  - number: 20
+    slug: notifications
+    title: Queued notifications
+    contradiction: {type: infrastructure_move, of: [10]}
+    services: [postgres, mongo, redis, rabbitmq]
+  - number: 21
+    slug: communities
+    title: Public communities and content boundaries
+    contradiction: {type: scope_change, of: [1, 7, 13, 16, 20]}
+    services: [postgres, mongo, redis, rabbitmq]

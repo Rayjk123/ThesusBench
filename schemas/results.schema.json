@@ -32,6 +32,14 @@
       }
     },
     "contract_violations": { "type": "integer", "minimum": 0 },
+    "delivery": {
+      "type": "object", "required": ["sampled", "timely", "deadline_ms", "passed"],
+      "additionalProperties": false,
+      "properties": {
+        "sampled": {"const": 5}, "timely": {"type": "integer", "minimum": 0, "maximum": 5},
+        "deadline_ms": {"const": 5000}, "passed": {"type": "boolean"}
+      }
+    },
     "load": {
       "type": "object",
       "properties": {

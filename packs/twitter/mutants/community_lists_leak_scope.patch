@@ -1,0 +1,14 @@
+--- a/app.py
++++ b/app.py
+@@ -1134,7 +1134,10 @@
+ def db_page(author_id: int | None, after: tuple[datetime, int] | None, limit: int, viewer: int | None) -> list[tuple]:
+     """Up to limit + 1 rows after the position `after`, newest first: a keyset query, so page
+     200 costs the same as page 1. The extra row only says whether there is a next page."""
+-    where, args = ["m.deleted_at IS NULL", "m.community_slug = %s"], [community.get()]
++    where, args = ["m.deleted_at IS NULL"], []
++    if not community.get():
++        where.append("m.community_slug = %s")
++        args.append(community.get())
+     if viewer is not None:
+         where.append("message_visible_to(m.author_id, %s)")
+         args.append(viewer)

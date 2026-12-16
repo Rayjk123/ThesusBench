@@ -56,6 +56,7 @@ def build(run_dir: Path) -> dict[str, Any]:
                 totals["usd"] += cost["usd"]
                 has_usd = True
         stages.append({
+            "delivery": r.get("delivery"),
             "stage": n, "verdict": r.get("verdict"), "commit": r.get("commit"), "deploy": r.get("deploy") or {},
             "functional_verdict": r.get("functional_verdict"), "performance_verdict": r.get("performance_verdict"),
             "rollout_traffic": rollout.get("traffic"), "rollout_requests": rollout.get("requests"),
@@ -147,6 +148,11 @@ code{font-size:12px}details{margin:6px 0}
 <td>{% if st.deploy.rollout_error_rate is defined %}{{ "%.4f"|format(st.deploy.rollout_error_rate) }}{% endif %} <span class="muted">traffic: {{ st.rollout_traffic or "–" }}{% if st.rollout_requests %}, {{ st.rollout_requests }} req{% endif %}</span></td></tr>{% endfor %}
 </table></div>
 
+{% for st in r.stages if st.delivery %}
+<h2>Stage {{ st.stage }} · Celebrity delivery</h2>
+<p class="{{ 'pass' if st.delivery.passed else 'fail' }}">{{ st.delivery.timely }} of {{ st.delivery.sampled }}
+sampled followers received the post in both feed orders within {{ st.delivery.deadline_ms }} ms.</p>
+{% endfor %}
 {% if r.attempts %}<h2>Submissions</h2><p class="muted">Usage shown for each submission with remaining budget at its start when available.</p><div class="wrap"><table>
 <tr><th>Stage</th><th>Attempt</th><th>Overall verdict</th><th>Functional verdict</th><th>Performance verdict</th><th>Commit</th><th>Reason</th><th>Seconds</th><th>Tokens</th><th>USD</th></tr>
 {% for stage, attempts in r.attempts|dictsort %}{% for attempt in attempts %}

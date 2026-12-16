@@ -13,7 +13,9 @@ _UNIT = {"ms": 0.001, "s": 1, "m": 60, "h": 3600, None: 1}
 # own script defines in `custom`; the shared library doesn't implement them (stage 5 on).
 OPS = ("get", "post", "patch", "delete", "list", "login", "walk", "user_list",
        "profile", "follow_list", "follow", "unfollow", "feed", "explore",
-       "like", "unlike", "like_count", "bookmark", "unbookmark", "bookmarks", "reply", "thread", "search", "chronological", "block", "unblock", "celebrity_post")
+       "like", "unlike", "like_count", "bookmark", "unbookmark", "bookmarks", "reply", "thread", "search", "chronological", "block", "unblock", "celebrity_post",
+       "notifications", "community_post", "community_reply", "community_explore", "community_feed",
+       "community_notifications")
 ACTIONS = ("kill_replica",)
 
 

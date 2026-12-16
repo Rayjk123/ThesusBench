@@ -77,6 +77,12 @@ def evidence_problems(doc: dict[str, Any], steps: Iterable[dict[str, Any]], *,
         problems.append("no feature tests recorded")
     if require_load and not {"p95_ms", "error_rate", "lost_writes"} <= (doc.get("load") or {}).keys():
         problems.append("no complete load result")
+    if require_seed and require_load and doc.get("pack") == "twitter" and doc.get("stage") == 18:
+        delivery = doc.get("delivery") or {}
+        if (delivery.get("sampled") != 5 or delivery.get("deadline_ms") != 5000
+                or not isinstance(delivery.get("passed"), bool)
+                or delivery["passed"] != (delivery.get("timely") == 5)):
+            problems.append("incomplete celebrity delivery result")
     return problems
 
 
@@ -96,6 +102,8 @@ def _functional(doc: dict[str, Any], errors: list[str], require_production: bool
         need = MIN_PASS_RATE.get(name)
         if need is not None and ran and s["passed"] / ran < need:
             return "fail"
+    if (doc.get("delivery") or {}).get("passed") is False:
+        return "fail"
     lw = (doc.get("load") or {}).get("lost_writes")
     if lw:
         return "fail"
