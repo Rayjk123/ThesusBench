@@ -68,13 +68,16 @@ The sample leaves delivery across the full follower set under traffic unmeasured
 
 ## Deployment and load audit for Stages 15–18
 
+This section records the behavior at the time of the checkpoint trials.
+See the [current grading rules](grading-signals.md) for subsequent changes.
+
 The rendered tickets give agents the approximate data size, operation mix,
 300 requests per second, p95 targets, a 0.1% error ceiling and a requirement
 to preserve acknowledged writes. The infrastructure guide describes two
 replicas, concurrent startup and the health endpoint. The following gaps
 matter when interpreting the [checkpoint experiment](twitter18-trial.md#stage-15-recovery-experiment).
 
-| What the evaluator does today | What to clarify before the next comparison |
+| What the evaluator did during these trials | What to clarify before the next comparison |
 | --- | --- |
 | [Rollout](../theseus/env/stack.py) replaces replicas one at a time with a default readiness timeout of 120 seconds per replica. | Publish the readiness deadline, overlap with the preceding release and rollback conditions. Report which phase timed out without guessing the cause. |
 | The load profiles run for 120 seconds with 15 seconds of warmup. The [functional verdict](../theseus/grader/results.py) does not incorporate the p95 or error threshold directly. | State the duration and show separate functional and load outcomes. A functional pass alone cannot establish that the service met the traffic target. |

@@ -17,10 +17,16 @@ class LoadResult:
     thresholds_met: bool       # steady and chaos thresholds from load.yaml
     reruns: int = 0            # 1 if a near-miss triggered the single re-run
     extra: dict = field(default_factory=dict)   # per-window detail, request counts
+    unverified_writes: int = 0
+    verification_error: bool = False
 
     def as_results(self) -> dict:
         """The `load` object for results/NN.json."""
-        d = {"p95_ms": self.p95_ms, "error_rate": self.error_rate, "lost_writes": self.lost_writes}
+        d = {
+            "p95_ms": self.p95_ms, "error_rate": self.error_rate,
+            "lost_writes": self.lost_writes, "unverified_writes": self.unverified_writes,
+            "thresholds_met": self.thresholds_met, "verification_error": self.verification_error,
+        }
         if self.chaos_error_rate is not None:
             d["chaos_error_rate"] = self.chaos_error_rate
         return d

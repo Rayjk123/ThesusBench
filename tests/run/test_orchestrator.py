@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import random
 import subprocess
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -13,7 +14,12 @@ from theseus.agents.api import AgentResult, Budget
 from theseus.data.api import RolloutResult, SeedResult
 from theseus.grader import results as res
 from theseus.load.api import LoadResult
-from theseus.orchestrator.lifecycle import Orchestrator, RunConfig, horizon, stage_verdict
+from theseus.orchestrator.lifecycle import (
+    Orchestrator,
+    RunConfig,
+    horizon,
+    stage_verdict,
+)
 from theseus.orchestrator.steps import Unavailable
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -257,7 +263,7 @@ def test_horizon_and_verdict_helpers():
     doc["deploy"]["production"] = "rolled_out"
     assert stage_verdict(doc, []) == "pass"
     assert stage_verdict(doc, ["boom"]) == "error"
-    doc["load"] = {"lost_writes": 1}
+    doc["load"] = {"lost_writes": 1, "thresholds_met": True}
     assert stage_verdict(doc, []) == "fail"
 
 
@@ -294,9 +300,10 @@ def test_required_step_failure_cannot_pass_or_cache(tmp_path, monkeypatch, metho
     assert not o.ref_cache_root().exists()
 
 
-def test_missing_load_result_cannot_pass(tmp_path, monkeypatch):
+@pytest.mark.parametrize("feature_fail", [0, 2])
+def test_missing_load_result_cannot_establish_verdict(tmp_path, monkeypatch, feature_fail):
     monkeypatch.setattr(FakeSteps, "load", lambda *args: None)
-    _, meta, _ = _run(tmp_path, stages=(1,), agent="reference")
+    _, meta, _ = _run(tmp_path, stages=(1,), agent="reference", feature_fail={1: feature_fail})
     assert meta["verdicts"] == {"01": "error"}
 
 
@@ -372,7 +379,8 @@ def test_evaluator_error_does_not_use_repair(tmp_path):
     assert len(meta["attempts"]["01"]) == 1 and meta["retries_used"] == 0
 
 
-def test_lost_writes_stop_even_with_keep_going(tmp_path, monkeypatch):
+@pytest.mark.parametrize("retries", [0, 2])
+def test_lost_writes_stop_even_with_keep_going(tmp_path, monkeypatch, retries):
     actual = FakeSteps.load
 
     def load(self, *args):
@@ -381,9 +389,10 @@ def test_lost_writes_stop_even_with_keep_going(tmp_path, monkeypatch):
         return result
 
     monkeypatch.setattr(FakeSteps, "load", load)
-    _, meta, _ = _run(tmp_path, retries=2, keep_going=True)
+    _, meta, _ = _run(tmp_path, retries=retries, keep_going=True)
     assert meta["verdicts"] == {"01": "fail"}
-    assert len(meta["attempts"]["01"]) == 1 and meta["retries_used"] == 0
+    if retries:
+        assert len(meta["attempts"]["01"]) == 1 and meta["retries_used"] == 0
 
 
 def test_resume_repair_reuses_code_and_charges_interrupted_time(tmp_path, monkeypatch):
@@ -450,3 +459,108 @@ def test_repair_feedback_describes_behavior_without_hidden_evidence(tmp_path):
     assert "Message CRUD (request validation)" in feedback
     assert "visibility after writes" in feedback and "timed out" in feedback
     assert all(private not in feedback for private in ("secret", "order_newest_first", "hidden answer"))
+
+
+def test_startup_retry_feedback_only_contains_allowlisted_details(tmp_path):
+    class StartupSteps(FakeSteps):
+        def up(self, stack, image, role):
+            if role == "clean" and not image.endswith("-attempt-2"):
+                raise TimeoutError(
+                    f"stack {stack} not healthy after 180s\n"
+                    "  File '/private/grading/customer_fixture.py', line 4\n"
+                    "ImportError: cannot import name 'private_symbol' from 'pydantic.internal' "
+                    "(/private/candidate/secret.py)\nTOKEN=private_value"
+                )
+            return super().up(stack, image, role)
+
+        def run_agent(self, agent, repo, stage, run, budget, out_dir, pack_dir, unsandboxed):
+            self.ticket = (repo / "TICKET.md").read_text()
+            return super().run_agent(agent, repo, stage, run, budget, out_dir, pack_dir, unsandboxed)
+
+    steps = StartupSteps(tmp_path / "stacks")
+    run = Orchestrator(RunConfig(PACK, [1], "fake", "startup-repair", retries=1),
+                       steps, tmp_path / "runs", log=lambda _: None)
+    meta = run.run()
+    assert meta["verdicts"] == {"01": "pass"}
+    assert "clean database within 180 seconds" in steps.ticket
+    assert "incompatible import (`pydantic`)" in steps.ticket
+    for private in ("/private/", "customer_fixture", "private_symbol", ".internal", "private_value"):
+        assert private not in steps.ticket
+
+
+def test_build_retry_feedback_generalizes_private_dependency_name(tmp_path):
+    class BuildSteps(FakeSteps):
+        def build(self, repo, tag, log_path):
+            if not tag.endswith("-attempt-2"):
+                log_path.write_text(
+                    "#12 0.412 ERROR: No matching distribution found for private_customer_dependency\n"
+                    "token=private_value\n"
+                )
+                raise RuntimeError("build command with private_argument")
+            return super().build(repo, tag, log_path)
+
+    steps = BuildSteps(tmp_path / "stacks")
+    run = Orchestrator(RunConfig(PACK, [1], "fake", "build-repair", retries=1),
+                       steps, tmp_path / "runs", log=lambda _: None)
+    meta = run.run()
+    first, last = meta["attempts"]["01"]
+    assert [first["verdict"], last["verdict"]] == ["fail", "pass"]
+    assert "could not find a matching distribution" in first["reason"]
+    assert "private_" not in first["reason"]
+
+
+def test_rollback_retry_feedback_uses_current_image_readiness_event(tmp_path):
+    class RollbackSteps(FakeSteps):
+        def rollout(self, stack, image, prev_stage_dir, out_dir):
+            if image.endswith("-attempt-2"):
+                self.rollback.clear()
+            else:
+                event = {
+                    "event": "rolling_deploy_failed", "ts": time.time(), "image": image,
+                    "diagnostic": {"kind": "missing_module", "module": "redis"},
+                    "readiness_seconds": 120,
+                }
+                with (self.stack_dir(stack) / "env-events.jsonl").open("a") as stream:
+                    stream.write(json.dumps(event) + "\n")
+                    event.update(image="unrelated-image", diagnostic={"kind": "syntax_error"})
+                    stream.write(json.dumps(event) + "\n")
+            return super().rollout(stack, image, prev_stage_dir, out_dir)
+
+    steps = RollbackSteps(tmp_path / "stacks", rollback={2})
+    run = Orchestrator(RunConfig(PACK, [1, 2], "fake", "rollback-repair", retries=1),
+                       steps, tmp_path / "runs", log=lambda _: None)
+    meta = run.run()
+    first, last = meta["attempts"]["02"]
+    assert [first["verdict"], last["verdict"]] == ["fail", "pass"]
+    assert "production rollout was rolled back" in first["reason"]
+    assert "did not become ready within 120 seconds" in first["reason"]
+    assert "missing module (`redis`)" in first["reason"]
+    assert "syntax error" not in first["reason"]
+
+
+@pytest.mark.parametrize(("attribute", "value", "feedback"), [
+    ("unverified_writes", 2, "Readbacks could not verify 2 acknowledged writes after recovery."),
+    ("thresholds_met", False, "steady request error rate 0.00%, p95 latency 12.5 ms"),
+])
+def test_load_failure_can_be_retried_with_split_verdicts(tmp_path, attribute, value, feedback):
+    class LoadSteps(FakeSteps):
+        first = True
+
+        def load(self, *args):
+            result = super().load(*args)
+            if self.first:
+                setattr(result, attribute, value)
+                self.first = False
+            return result
+
+    run = Orchestrator(RunConfig(PACK, [1], "fake", "load-repair", retries=1),
+                       LoadSteps(tmp_path / "stacks"), tmp_path / "runs", log=lambda _: None)
+    meta = run.run()
+    first, last = meta["attempts"]["01"]
+    assert first["functional_verdict"] == "pass" and first["performance_verdict"] == "fail"
+    assert feedback in first["reason"] and "lost" not in first["reason"]
+    assert last["verdict"] == "pass" and meta["retries_used"] == 1
+    assert meta["functional_verdicts"] == meta["performance_verdicts"] == {"01": "pass"}
+    archived = run.dir / first["artifact_path"] / "stages" / "01" / "steps.json"
+    evidence = json.loads(archived.read_text())
+    assert evidence["functional_verdict"] == "pass" and evidence["performance_verdict"] == "fail"

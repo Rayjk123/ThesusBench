@@ -85,6 +85,8 @@ def traffic_section(stage_dir: Path) -> str:
         held = " and ".join(f"about {_n(v)} {k}" for k, v in data.items())
         lines.append(f"- Production holds {held}.")
     lines.append(f"- It serves {_n(spec.rate)} requests per second: {mix}.")
+    lines.append(f"- The run lasts {spec.duration_s:g} seconds including {spec.warmup_s:g} seconds "
+                 "of warmup. Warmup requests are excluded from the latency and error targets.")
     if spec.walk_pages:
         lines.append(f"- People scroll: \"load more\" walks follow the cursor up to page "
                      f"{_n(spec.walk_pages)} at {_n(spec.walk_limit)} messages a page, and every depth "
@@ -113,5 +115,13 @@ def traffic_section(stage_dir: Path) -> str:
             lines.append(f"- One replica goes down for {_n(a.restore_after_s)} seconds partway "
                          f"through{during}.")
     if spec.lost_writes:
-        lines.append("- Every write you acknowledge must still be there afterwards.")
+        lines.extend([
+            "- Every write you acknowledge must still be there afterwards.",
+            ("- After load, the harness reads acknowledged message creates and replies through the load "
+            "balancer, excluding IDs targeted for deletion. Each ID gets up to three reads with a "
+            "10-second HTTP timeout and delays of 0.5 and 1 second between attempts."),
+            ("- A 200 confirms readability. Three 404s count as a missing write and stop the run. "
+            "Other unresolved reads count as unverified and fail performance. A repair is possible "
+            "if the stage budget and retry policy allow it."),
+        ])
     return "\n".join(lines) + "\n"

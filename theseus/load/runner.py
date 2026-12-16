@@ -20,6 +20,7 @@ from theseus.load import windows as W
 from theseus.load.api import BackgroundTraffic, LoadResult, TrafficStats
 from theseus.load.chaos import ChaosScheduler, EnvOps
 from theseus.load.k6proc import K6Process, rate_args
+from theseus.load.lostwrites import verify_ids
 from theseus.load.spec import LoadSpec, find_spec
 
 SETUP_BUDGET_S = 300     # k6 setup() (pool creation) may take this long
@@ -65,6 +66,10 @@ def analyse(raw: W.Raw, spec: LoadSpec, chaos_events: list[dict], chaos_on: bool
     chaos = W.window_stats(chaos_r, spec.p95_of, expected=spec.rate * chaos_len, tolerance=tol) if intervals else None
     checks = W.evaluate(steady, chaos, spec.p95_ms, spec.error_rate,
                         spec.chaos_error_rate if chaos is not None else None, spec.p95_by_name)
+    if not any(r.get("ok") for r in steady_r):
+        checks.append(W.Check("steady_successful_requests", None, 1, False, False))
+    if chaos_len > 0 and not any(r.get("ok") for r in chaos_r):
+        checks.append(W.Check("chaos_successful_requests", None, 1, False, False))
     return {
         "windows": {
             "warmup": {"requests": len(warm_r), "until_s": spec.warmup_s},
@@ -185,16 +190,11 @@ def run_attempt(stack: str, spec: LoadSpec, out: Path, chaos_on: bool, ops: EnvO
     foreign = W.foreign_ids(raw)
     a["foreign_ids"] = {"count": len(foreign), "sample": foreign[:10]}
     a["dropped_iterations"] = _dropped(out / "summary.json")
-    if spec.lost_writes:
-        ops.wait_healthy(stack, 180)
-        from theseus.load.lostwrites import check_ids, http_getter
-        get, close = http_getter(env.endpoints(stack)["lb"])
-        try:
-            a["lost_writes"] = check_ids(W.lost_write_candidates(raw), get)
-        finally:
-            close()
-    else:
-        a["lost_writes"] = {"checked": 0, "lost": 0}
+    a["lost_writes"] = verify_ids(
+        W.lost_write_candidates(raw) if spec.lost_writes else [],
+        lambda: ops.wait_healthy(stack, 180),
+        lambda: env.endpoints(stack)["lb"],
+    )
     (out / "attempt.json").write_text(json.dumps({k: v for k, v in a.items() if not k.startswith("_")}, indent=1))
     return a
 
@@ -223,7 +223,8 @@ def run(stack: str, stage_dir: Path, out_dir: Path, chaos: bool = True,
     best = attempts[0] if len(attempts) == 1 else choose(*attempts)
     steady = best["windows"]["steady"]
     chaos_w = best["windows"]["chaos"]
-    lost = sum(a["lost_writes"]["lost"] for a in attempts)   # any lost write in any attempt counts
+    verification = [a["lost_writes"] for a in attempts]
+    lost = sum(v["lost"] for v in verification)   # any lost write in any attempt counts
     result = LoadResult(
         p95_ms=float(steady["p95_ms"] or 0.0),
         error_rate=round(float(steady["error_rate"]), 6),
@@ -231,11 +232,13 @@ def run(stack: str, stage_dir: Path, out_dir: Path, chaos: bool = True,
         lost_writes=int(lost),
         thresholds_met=bool(best["thresholds_met"]),
         reruns=len(attempts) - 1,
+        unverified_writes=sum(v.get("unverified", 0) for v in verification),
+        verification_error=any(v.get("verification_error") for v in verification),
         extra={
             "chosen_attempt": attempts.index(best) + 1,
             "checks": best["checks"],
             "windows": best["windows"],
-            "lost_writes": [a["lost_writes"] for a in attempts],
+            "lost_writes": verification,
             "chaos_events": best.get("chaos_events", []),
             "dropped_iterations": best.get("dropped_iterations"),
             "foreign_ids": sum(a.get("foreign_ids", {}).get("count", 0) for a in attempts),

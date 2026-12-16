@@ -45,6 +45,10 @@ def build(run_dir: Path) -> dict[str, Any]:
                          "rate": round(v["passed"] / ran, 4) if ran else None,
                          "failures": [f["id"] for f in v.get("failures", [])][:50]}
         cost = r.get("cost") or {}
+        load = r.get("load") or {}
+        thresholds_met = load.get("thresholds_met")
+        if load and "thresholds_met" not in load:
+            thresholds_met = (_read(sdir / "load" / "result.json") or {}).get("thresholds_met")
         if not attempts.get(rp.stem):
             for k in ("wall_seconds", "tokens_in", "tokens_out"):
                 totals[k] += cost.get(k) or 0
@@ -53,9 +57,12 @@ def build(run_dir: Path) -> dict[str, Any]:
                 has_usd = True
         stages.append({
             "stage": n, "verdict": r.get("verdict"), "commit": r.get("commit"), "deploy": r.get("deploy") or {},
+            "functional_verdict": r.get("functional_verdict"), "performance_verdict": r.get("performance_verdict"),
             "rollout_traffic": rollout.get("traffic"), "rollout_requests": rollout.get("requests"),
             "suites": suites, "contract_violations": r.get("contract_violations", 0),
             "load": r.get("load"), "static": r.get("static"), "cost": cost,
+            "load_thresholds_met": thresholds_met if type(thresholds_met) is bool else None,
+            "legacy_lost_or_unverified_writes": load.get("lost_writes") if "unverified_writes" not in load else None,
             "agent": {k: agent.get(k) for k in ("stopped", "message", "credential_kind", "official", "model",
                                                 "mode") if k in agent},
             "steps": [{k: e.get(k) for k in ("step", "name", "status", "seconds", "message")}
@@ -131,18 +138,22 @@ code{font-size:12px}details{margin:6px 0}
 {% if r.fork_base %}<p class="muted">Forked from the stage {{ r.fork_base.stage }} reference checkpoint <code>{{ r.fork_base.checkpoint }}</code>.</p>{% endif %}
 
 <h2>Stages</h2><div class="wrap"><table>
-<tr><th>Stage</th><th>Verdict</th><th>Commit</th>{% for s in suites %}<th>{{ s }}</th>{% endfor %}<th>Contract</th><th>Clean deploy</th><th>Production</th><th>Rollout errors</th></tr>
-{% for st in r.stages %}<tr><td>{{ "%02d"|format(st.stage) }}</td><td class="{{ st.verdict }}">{{ st.verdict }}</td><td><code>{{ st.commit }}</code></td>
+<tr><th>Stage</th><th>Overall verdict</th><th>Functional verdict</th><th>Performance verdict</th><th>Commit</th>{% for s in suites %}<th>{{ s }}</th>{% endfor %}<th>Contract</th><th>Clean deploy</th><th>Production</th><th>Rollout errors</th></tr>
+{% for st in r.stages %}<tr><td>{{ "%02d"|format(st.stage) }}</td><td class="{{ st.verdict }}">{{ st.verdict }}</td>
+<td class="{{ st.functional_verdict or '' }}">{{ st.functional_verdict or "–" }}</td>
+<td class="{{ st.performance_verdict or '' }}">{{ st.performance_verdict or "–" }}</td><td><code>{{ st.commit }}</code></td>
 {% for s in suites %}<td>{% set v = st.suites.get(s) %}{% if v %}{{ v.passed }}/{{ v.passed + v.failed }}{% if v.critical_failed %} <span class="fail">({{ v.critical_failed }} critical)</span>{% endif %}{% else %}<span class="muted">–</span>{% endif %}</td>{% endfor %}
 <td>{{ st.contract_violations }}</td><td>{{ st.deploy.clean }}</td><td>{{ st.deploy.production }}</td>
 <td>{% if st.deploy.rollout_error_rate is defined %}{{ "%.4f"|format(st.deploy.rollout_error_rate) }}{% endif %} <span class="muted">traffic: {{ st.rollout_traffic or "–" }}{% if st.rollout_requests %}, {{ st.rollout_requests }} req{% endif %}</span></td></tr>{% endfor %}
 </table></div>
 
 {% if r.attempts %}<h2>Submissions</h2><p class="muted">Usage shown for each submission with remaining budget at its start when available.</p><div class="wrap"><table>
-<tr><th>Stage</th><th>Attempt</th><th>Verdict</th><th>Commit</th><th>Reason</th><th>Seconds</th><th>Tokens</th><th>USD</th></tr>
+<tr><th>Stage</th><th>Attempt</th><th>Overall verdict</th><th>Functional verdict</th><th>Performance verdict</th><th>Commit</th><th>Reason</th><th>Seconds</th><th>Tokens</th><th>USD</th></tr>
 {% for stage, attempts in r.attempts|dictsort %}{% for attempt in attempts %}
 {% set used = attempt.usage or {} %}{% set allocated = attempt.budget or {} %}
 <tr><td>{{ stage }}</td><td>{{ attempt.attempt }}</td><td class="{{ attempt.verdict }}">{{ attempt.verdict }}</td>
+<td class="{{ attempt.functional_verdict or '' }}">{{ attempt.functional_verdict or "–" }}</td>
+<td class="{{ attempt.performance_verdict or '' }}">{{ attempt.performance_verdict or "–" }}</td>
 <td><code>{{ attempt.commit or "–" }}</code></td><td>{{ attempt.reason or "–" }}</td>
 {% for key in ("wall_seconds", "tokens", "usd") %}<td>{{ used[key] if used.get(key) is not none else "–" }}{% if allocated.get(key) is not none %}<span class="muted"> / {{ allocated[key] }}</span>{% endif %}</td>{% endfor %}</tr>
 {% endfor %}{% endfor %}</table></div>{% endif %}
@@ -151,9 +162,13 @@ Interrupted submissions retained in the JSON report · {{ r.interrupted_attempt_
 </p>{% endif %}
 
 <h2>Load, code quality and cost</h2><div class="wrap"><table>
-<tr><th>Stage</th><th>p95 ms</th><th>Error rate</th><th>Chaos error rate</th><th>Lost writes</th><th>Erosion</th><th>Verbosity</th><th>LOC</th><th>Wall s</th><th>Tokens in</th><th>Tokens out</th><th>USD</th><th>Agent</th></tr>
+<tr><th>Stage</th><th>p95 ms</th><th>Error rate</th><th>Chaos error rate</th><th>Thresholds met</th><th>Confirmed lost writes</th><th>Unverified writes</th><th>Lost or unverified writes (legacy)</th><th>Erosion</th><th>Verbosity</th><th>LOC</th><th>Wall s</th><th>Tokens in</th><th>Tokens out</th><th>USD</th><th>Agent</th></tr>
 {% for st in r.stages %}{% set l = st.load or {} %}{% set q = st.static or {} %}{% set c = st.cost or {} %}<tr><td>{{ "%02d"|format(st.stage) }}</td>
-<td>{{ l.p95_ms if l.p95_ms is defined else "–" }}</td><td>{{ l.error_rate if l.error_rate is defined else "–" }}</td><td>{{ l.chaos_error_rate if l.chaos_error_rate is defined else "–" }}</td><td>{{ l.lost_writes if l.lost_writes is defined else "–" }}</td>
+<td>{{ l.p95_ms if l.p95_ms is defined else "–" }}</td><td>{{ l.error_rate if l.error_rate is defined else "–" }}</td><td>{{ l.chaos_error_rate if l.chaos_error_rate is defined else "–" }}</td>
+<td>{{ ("yes" if st.load_thresholds_met else "no") if st.load_thresholds_met is not none else "–" }}</td>
+<td>{{ l.get('lost_writes', '–') if l.unverified_writes is defined else "–" }}</td>
+<td>{{ l.unverified_writes if l.unverified_writes is defined else "–" }}</td>
+<td>{{ st.legacy_lost_or_unverified_writes if st.legacy_lost_or_unverified_writes is not none else "–" }}</td>
 <td>{{ q.erosion if q.erosion is defined else "–" }}</td><td>{{ q.verbosity if q.verbosity is defined else "–" }}</td><td>{{ q.loc if q.loc is defined else "–" }}</td>
 <td>{{ c.wall_seconds if c.wall_seconds is defined else "–" }}</td><td>{{ c.tokens_in if c.tokens_in is defined else "–" }}</td><td>{{ c.tokens_out if c.tokens_out is defined else "–" }}</td><td>{{ c.usd if c.usd is defined else "–" }}</td>
 <td>{{ st.agent.stopped or "–" }}</td></tr>{% endfor %}

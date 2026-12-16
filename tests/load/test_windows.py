@@ -8,7 +8,7 @@ import pytest
 
 from theseus.load import windows as W
 from theseus.load.runner import analyse, choose, run
-from theseus.load.spec import LoadSpecError, find_spec, load_spec, parse_duration
+from theseus.load.spec import LoadSpec, LoadSpecError, find_spec, load_spec, parse_duration
 
 ROOT = Path(__file__).resolve().parents[2]
 STAGES = ROOT / "packs" / "twitter" / "stages"
@@ -117,7 +117,7 @@ def test_lost_write_check_counts_404_and_unverified():
     from theseus.load.lostwrites import check_ids
     status = {1: 200, 2: 404, 3: 500}
     res = check_ids([1, 2, 3], lambda i: status[i], workers=2, retries=2, backoff_s=0)
-    assert (res["checked"], res["missing"], res["unverified"], res["lost"]) == (3, 1, 1, 2)
+    assert (res["checked"], res["missing"], res["unverified"], res["lost"]) == (3, 1, 1, 1)
     assert res["sample_missing"] == [2]
 
 
@@ -155,7 +155,7 @@ def _fake_attempt(results):
         p95 = results[len(calls) - 1]
         raw = raw_from([rec(1_000_000 + 15_000 + i * 5, d=p95) for i in range(200 * 105)])   # 200 rps after warmup
         a = analyse(raw, spec, [], chaos_on)
-        a["lost_writes"] = {"checked": 100, "lost": len(calls) - 1}
+        a["lost_writes"] = {"checked": 100, "lost": len(calls) - 1, "unverified": 2}
         return a
     return attempt, calls
 
@@ -168,13 +168,31 @@ def test_run_reruns_once_on_near_miss_and_keeps_better(tmp_path):
     assert r.lost_writes == 1          # lost writes from every attempt count
     assert r.chaos_error_rate is None
     saved = json.loads((tmp_path / "result.json").read_text())
-    assert saved["load"]["p95_ms"] == 95.0 and saved["extra"]["chosen_attempt"] == 2
+    assert saved["load"] == {
+        "p95_ms": 95.0, "error_rate": 0.0, "lost_writes": 1, "unverified_writes": 4,
+        "thresholds_met": True, "verification_error": False,
+    }
+    assert saved["extra"]["chosen_attempt"] == 2
 
 
 def test_run_keeps_first_when_rerun_is_worse(tmp_path):
     attempt, calls = _fake_attempt([105.0, 130.0])
     r = run("st", STAGES / "01-crud", tmp_path, chaos=False, attempt=attempt)
     assert r.reruns == 1 and not r.thresholds_met and r.p95_ms == 105.0
+
+
+def test_run_preserves_verification_errors_from_earlier_attempts(tmp_path):
+    attempt, calls = _fake_attempt([105.0, 95.0])
+
+    def with_verification_error(*args):
+        analysed = attempt(*args)
+        if len(calls) == 1:
+            analysed["lost_writes"].update(verification_error="stack health probe timed out")
+        return analysed
+
+    result = run("st", STAGES / "01-crud", tmp_path, chaos=False, attempt=with_verification_error)
+    assert result.as_results()["verification_error"] is True
+    assert result.extra["lost_writes"][0]["verification_error"] == "stack health probe timed out"
 
 
 def test_run_no_rerun_on_far_miss_or_pass(tmp_path):
@@ -202,6 +220,26 @@ def test_analyse_with_chaos_window():
     assert not names["chaos_error_rate"]["met"]
     off = analyse(raw_from(recs, t0), spec, events, chaos_on=False)
     assert off["windows"]["chaos"] is None and off["windows"]["steady"]["errors"] == 200
+
+
+def test_empty_window_fails_without_thresholds(tmp_path):
+    spec = LoadSpec(tmp_path, "unused.js", rate=1, duration_s=1, warmup_s=0, mix={"get": 1})
+    result = analyse(raw_from([]), spec, [], chaos_on=False)
+    assert result["windows"]["steady"]["error_rate"] == 0.0
+    assert not result["thresholds_met"]
+    assert not result["near_miss"]
+    assert result["checks"][0]["name"] == "steady_successful_requests"
+
+
+def test_all_errors_in_chaos_window_fail_without_thresholds(tmp_path):
+    spec = LoadSpec(tmp_path, "unused.js", rate=1, duration_s=3, warmup_s=0, mix={"get": 1})
+    raw = raw_from([rec(1_000_000), rec(1_001_000, ok=0, s=503), rec(1_002_000, ok=0, s=503)])
+    result = analyse(raw, spec, [{"kill_s": 1, "healthy_s": 2}], chaos_on=True)
+    assert result["windows"]["steady"]["error_rate"] == 0.0
+    assert result["windows"]["chaos"]["error_rate"] == 1.0
+    assert not result["thresholds_met"]
+    assert not result["near_miss"]
+    assert result["checks"][0]["name"] == "chaos_successful_requests"
 
 
 def test_docker_kill_offsets_match_events_in_k6_clock():

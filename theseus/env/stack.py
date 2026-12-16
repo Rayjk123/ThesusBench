@@ -15,8 +15,8 @@ from pathlib import Path
 import httpx
 
 from theseus.env import compose as C
+from theseus.env import diagnostics, images, pkgproxy
 from theseus.env import dockercli as d
-from theseus.env import images, pkgproxy
 
 ROOT = Path(__file__).resolve().parents[2]
 SERVICES = ("postgres", "mongo")
@@ -337,7 +337,13 @@ def rolling_deploy(stack: str, image: str, health_timeout_s: int = 120) -> bool:
             if ok:
                 undrain(stack, spec)
             else:
-                log_event(stack, "rolling_deploy_failed", replica=r, image=image)
+                try:
+                    p = d.run(["logs", "--tail", "15", d.container_name(stack, r)], check=False, timeout=5)
+                    diagnostic = diagnostics.classify((p.stdout + "\n" + p.stderr)[-32_768:])
+                except Exception:  # A logging failure must never prevent rollback.
+                    diagnostic = {}
+                log_event(stack, "rolling_deploy_failed", replica=r, image=image,
+                          readiness_seconds=health_timeout_s, diagnostic=diagnostic)
                 # Roll back every replica we touched, newest first.
                 for rr in reversed(done):
                     spec.images[rr] = old_images[rr]

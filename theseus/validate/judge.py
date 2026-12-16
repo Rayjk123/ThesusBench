@@ -119,6 +119,11 @@ def load_checks(result: dict[str, Any] | None, headroom: float = HEADROOM,
     lw = (result.get("load") or {}).get("lost_writes")
     if lw:
         problems.append(f"load: {lw} lost writes")
+    load = result.get("load") or {}
+    if load.get("unverified_writes"):
+        problems.append(f"load: {load['unverified_writes']} unverified writes")
+    if load.get("verification_error"):
+        problems.append("load: write verification unavailable")
     if extra.get("foreign_ids"):
         problems.append(f"load touched {extra['foreign_ids']} ids it did not create")
     hs = [c["headroom"] for c in checks if _measured(c.get("headroom"))]

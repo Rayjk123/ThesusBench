@@ -113,5 +113,9 @@ def _exit(rid: str, meta: dict, report: Path) -> None:
         if budget:
             limits = ", ".join(f"{key}={value}" for key, value in budget.items() if value is not None)
             retry_score += f" stage_budget=({limits})"
-    typer.echo(f"run {rid}: horizon={meta['horizon']}{retry_score} verdicts={meta['verdicts']} -> {report}")
+    component_scores = "".join(
+        f" {key}={meta[key]}" for key in ("functional_verdicts", "performance_verdicts") if meta.get(key)
+    )
+    typer.echo(f"run {rid}: horizon={meta['horizon']}{retry_score} verdicts={meta['verdicts']}"
+               f"{component_scores} -> {report}")
     raise typer.Exit(0 if all(v == "pass" for v in meta["verdicts"].values()) and meta["verdicts"] else 1)
