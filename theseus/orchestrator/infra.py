@@ -30,6 +30,23 @@ Every release is checked for security and performance, not only for the behaviou
 - The load balancer talks to your app over HTTP/1.1 and opens a fresh upstream connection
   per request.
 
+## Deployment and grading
+
+- The image build has a 900-second timeout. A new stack gets 180 seconds for
+  readiness checks. Both replicas and the load balancer must pass two consecutive
+  health checks. Each health request has a 2-second timeout.
+- During a rolling deployment the previous release can still serve traffic.
+  The harness replaces one replica at a time and allows 120 seconds per replica
+  for readiness. A failed check at the deadline triggers rollback. Keep data
+  readable by the old version throughout the change.
+- Full runs require both functional correctness and performance. The ticket lists
+  load targets. A missed target fails the stage even if the API checks pass.
+  Missing scheduled requests count toward the error rate beyond a one-second
+  allowance for timing jitter. A window with no successful requests fails.
+- When all missed targets are within 10% of their limits the harness repeats the
+  load test once and selects the better performance result. Write checks from
+  both measurements count. This measurement repeat does not spend an agent repair.
+
 ## Environment your app receives
 
 | Variable | Value |

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import random
 import re
 import shutil
@@ -22,6 +23,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from theseus.agents.api import AgentResult, Budget
+from theseus.env import diagnostics
 from theseus.orchestrator.infra import infra_md
 from theseus.orchestrator.provenance import inputs
 from theseus.orchestrator.steps import Steps, Unavailable
@@ -69,21 +71,30 @@ def horizon(verdicts: dict[int, str], start: int) -> int:
     return h
 
 
-def production_ok(doc: dict[str, Any]) -> bool:
-    return (doc.get("deploy") or {}).get("production") == "rolled_out"
-
-
 def stage_verdict(doc: dict[str, Any], errors: list[str]) -> str:
-    """The spec's pass rule: both deploys healthy, no critical failure, feature >= 90%,
-    regression >= 95%, retirement and persistence 100%, no lost writes. The suite and
-    clean-deploy parts are the grader's own verdict function; the production deploy is
-    added here."""
-    from theseus.grader.results import verdict
+    from theseus.grader.results import apply_verdict
 
-    v = verdict(doc, errors)
-    if v == "pass" and not production_ok(doc):
-        return "fail"
-    return v
+    scored = dict(doc)
+    apply_verdict(scored, errors, require_production=True)
+    return scored["verdict"]
+
+
+def _verdicts(doc: dict[str, Any]) -> dict[str, str]:
+    return {key: doc[key] for key in ("verdict", "functional_verdict", "performance_verdict") if key in doc}
+
+
+def _rollout_diagnostic(path: Path, image: str, started: float) -> dict[str, Any]:
+    for line in reversed(diagnostics.tail(path).splitlines()):
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if (isinstance(event, dict) and event.get("event") == "rolling_deploy_failed"
+                and event.get("image") == image and isinstance(event.get("ts"), (float, int))
+                and event["ts"] >= started):
+            detail = event.get("diagnostic")
+            return {**(detail if isinstance(detail, dict) else {}), "readiness_seconds": event.get("readiness_seconds")}
+    return {}
 
 
 def _git(repo: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess:
@@ -184,7 +195,8 @@ class Orchestrator:
             "official": cfg.agent != "external" and not (cfg.unsandboxed or cfg.no_seed or cfg.no_load),
             "keep_going": cfg.keep_going, "no_seed": cfg.no_seed, "no_load": cfg.no_load,
             "budget": asdict(cfg.budget), "started": time.time(), "finished": None, "horizon": None,
-            "verdicts": {}, "stopped_early": None, "fork_base": None,
+            "verdicts": {}, "functional_verdicts": {}, "performance_verdicts": {},
+            "stopped_early": None, "fork_base": None,
             "inputs": inputs(self.pack.root),
         }
         if cfg.retries:
@@ -217,19 +229,23 @@ class Orchestrator:
         for n in todo:
             self.log(f"=== stage {n}")
             doc = self._stage_with_repairs(n) if cfg.retries else self.stage(n)
-            self.verdicts[n] = doc["verdict"]
-            if doc["verdict"] == "error":
-                self.meta["official"] = False
-            self.meta["verdicts"] = {nn(k): v for k, v in self.verdicts.items()}
+            self._register_stage_verdict(n, doc)
             self.meta["horizon"] = horizon(self.verdicts, cfg.start)
             self._save_meta()
             self.log(f"=== stage {n}: verdict {doc['verdict']}, horizon {self.meta['horizon']}")
             lost_writes = (doc.get("load") or {}).get("lost_writes", 0)
-            if doc["verdict"] != "pass" and (not cfg.keep_going or (cfg.retries and lost_writes)):
+            if doc["verdict"] != "pass" and (not cfg.keep_going or lost_writes):
                 rest = [s for s in cfg.stages if s > n]
                 if rest:
                     self.meta["stopped_early"] = f"stage {n} failed; not run: {rest}"
                 break
+
+    def _register_stage_verdict(self, n: int, doc: dict[str, Any]) -> None:
+        self.verdicts[n] = doc["verdict"]
+        for key, value in _verdicts(doc).items():
+            self.meta.setdefault(f"{key}s", {})[nn(n)] = value
+        if doc["verdict"] == "error":
+            self.meta["official"] = False
 
     def _finish(self) -> None:
         cfg = self.cfg
@@ -242,15 +258,53 @@ class Orchestrator:
         self.meta["horizon"] = horizon(self.verdicts, cfg.start)
         self._save_meta()
 
-    def _repair_feedback(self, doc: dict[str, Any]) -> str:
+    def _repair_feedback(self, doc: dict[str, Any], deployment_diagnostics: dict | None = None) -> str:
         deploy = doc.get("deploy") or {}
+        details = deployment_diagnostics or {}
         lines = ["Revise the existing implementation and submit it again."]
         if deploy.get("clean") == "build_failed":
-            lines.append("- The submitted image could not be built.")
+            lines.append("- The submitted image could not be built. Check the root Dockerfile and dependency installation.")
         elif deploy.get("clean") == "unhealthy":
-            lines.append("- The service did not become healthy on a clean database.")
+            seconds = details.get("clean_startup", {}).get("readiness_seconds")
+            limit = f" within {seconds} seconds" if seconds in (120, 180) else ""
+            lines.append(f"- The service did not become healthy on a clean database{limit}. Check startup and /healthz.")
         if deploy.get("production") == "rolled_back":
-            lines.append("- Deployment to the existing database failed and was rolled back.")
+            production = details.get("production_startup", {})
+            phase = production.get("phase")
+            seconds = production.get("readiness_seconds")
+            limit = f" within {seconds} seconds" if seconds in (120, 180) else ""
+            if phase == "first_startup":
+                state = f"did not become healthy{limit}" if limit else "failed"
+                lines.append(f"- The first production startup {state}. Check startup and /healthz.")
+            elif phase == "rollback":
+                lines.append("- The production rollout was rolled back.")
+                if limit:
+                    lines.append(f"  - A new replica did not become ready{limit}.")
+                lines.append("  - Check /healthz and startup against the existing database within the 120-second per-replica readiness budget.")
+            else:
+                lines.append("- The production rollout failed. Check startup and /healthz against the existing database.")
+        for phase, name in (("build", "Build"), ("clean_startup", "Clean startup"),
+                            ("production_startup", "Production")):
+            description = diagnostics.describe(details.get(phase, {}))
+            if description:
+                lines.append(f"  - {name} diagnostic. {description}")
+        load = doc.get("load") or {}
+        unverified = load.get("unverified_writes")
+        if type(unverified) is int and unverified > 0:
+            writes = "write" if unverified == 1 else "writes"
+            lines.append(f"- Readbacks could not verify {unverified} acknowledged {writes} after recovery. "
+                         "Check that reads complete and can find acknowledged writes after restarts.")
+        steady_error = load.get("error_rate")
+        p95_ms = load.get("p95_ms")
+        measured = []
+        if type(steady_error) in (float, int) and 0 <= steady_error <= 1:
+            measured.append(f"steady request error rate {steady_error:.2%}")
+        if type(p95_ms) in (float, int) and math.isfinite(p95_ms) and p95_ms >= 0:
+            measured.append(f"p95 latency {p95_ms:.4g} ms")
+        if load.get("thresholds_met") is False or (type(steady_error) in (float, int) and steady_error >= 1):
+            metrics = f" ({', '.join(measured)})" if measured else ""
+            lines.append(f"- Load performance missed the benchmark thresholds{metrics}. "
+                         "Check request latency and error rates under the stage's load profile.")
         for name, suite in doc.get("suites", {}).items():
             failed = suite.get("failed", 0)
             if failed:
@@ -311,15 +365,17 @@ class Orchestrator:
 
     def _save_attempt(self, n: int, number: int, budget: Budget, doc: dict[str, Any]) -> None:
         attempt = {
-            "attempt": number, "commit": doc["commit"], "verdict": doc["verdict"],
+            "attempt": number, "commit": doc["commit"], **_verdicts(doc),
             "budget": asdict(budget), "usage": self._usage(doc.get("cost", {})),
-            "reason": self._repair_feedback(doc) if doc["verdict"] == "fail" else None,
-            "artifact_path": ".",
+            "reason": None, "artifact_path": ".",
         }
         if (doc.get("load") or {}).get("lost_writes"):
             attempt["reason"] = "Acknowledged writes were lost."
         elif doc["verdict"] == "error":
             attempt["reason"] = "Evaluation could not establish a verdict."
+        elif doc["verdict"] == "fail":
+            steps = _read_json(self.dir / "stages" / nn(n) / "steps.json") or {}
+            attempt["reason"] = self._repair_feedback(doc, steps.get("deployment_diagnostics"))
         self.meta["attempts"].setdefault(nn(n), []).append(attempt)
         first = {int(stage): records[0]["verdict"] for stage, records in self.meta["attempts"].items() if records}
         self.meta["first_attempt_horizon"] = horizon(first, self.cfg.start)
@@ -391,7 +447,7 @@ class Orchestrator:
                 res.write(doc, self.results, errors=[error])
                 stage_dir = self.dir / "stages" / nn(n)
                 stage_dir.mkdir(parents=True, exist_ok=True)
-                StepLog(stage_dir / "steps.json").save({"verdict": "error", "evidence_errors": [error]})
+                StepLog(stage_dir / "steps.json").save({**_verdicts(doc), "evidence_errors": [error]})
                 return doc
             attempt = len(entries) + 1
             self.meta["active_attempt"] = {"stage": n, "attempt": attempt, "budget": asdict(budget),
@@ -421,10 +477,7 @@ class Orchestrator:
                     if last_record["verdict"] != "fail" or len(records) > self.cfg.retries or (
                         (_read_json(self.results / f"{nn(n)}.json").get("load") or {}).get("lost_writes")
                     ) or self._remaining_budget(n) is None:
-                        self.verdicts[n] = last_record["verdict"]
-                        self.meta["verdicts"][nn(n)] = last_record["verdict"]
-                        if last_record["verdict"] == "error":
-                            self.meta["official"] = False
+                        self._register_stage_verdict(n, _read_json(self.results / f"{nn(n)}.json"))
                         todo = todo[1:]
             self.meta.setdefault("resumed", []).append({"ts": time.time(), "from_stage": todo[0] if todo else None})
             self._save_meta()
@@ -451,7 +504,7 @@ class Orchestrator:
         doc = _read_json(self.results / f"{stage}.json")
         steps = _read_json(stage_dir / "steps.json") or {}
         budget = Budget(**active["budget"])
-        if doc and steps.get("verdict") == doc["verdict"]:
+        if doc and _verdicts(steps) == _verdicts(doc):
             self._save_attempt(n, active["attempt"], budget, doc)
             return
         history = self.meta.setdefault("interrupted_attempts", {}).setdefault(stage, [])
@@ -524,9 +577,8 @@ class Orchestrator:
         log(f"resume {cfg.run_id}: stages {done} recorded; continuing with {todo}")
         o.meta = meta
         o.meta.setdefault("resumed", []).append({"ts": time.time(), "from_stage": todo[0] if todo else None})
-        o.verdicts = {n: json.loads((o.results / f"{nn(n)}.json").read_text())["verdict"] for n in done}
-        if "error" in o.verdicts.values():
-            o.meta["official"] = False
+        for n in done:
+            o._register_stage_verdict(n, _read_json(o.results / f"{nn(n)}.json"))
         # Forget whatever an unfinished stage left behind.
         for n in cfg.stages:
             if n > last:
@@ -540,7 +592,11 @@ class Orchestrator:
             _git(o.repo, "clean", "-qfdx")
         try:
             stop = next((n for n in done if o.verdicts[n] != "pass"), None)
-            if todo and (cfg.keep_going or stop is None):
+            confirmed_loss = any(
+                "functional_verdict" in doc and (doc.get("load") or {}).get("lost_writes")
+                for doc in (_read_json(o.results / f"{nn(n)}.json") for n in done)
+            )
+            if todo and not confirmed_loss and (cfg.keep_going or stop is None):
                 ck = max((n for n in done if (o.dir / "checkpoints" / nn(n) / "checkpoint.json").exists()),
                          default=None)
                 if ck is not None:
@@ -634,6 +690,7 @@ class Orchestrator:
         errors: list[str] = []
         deploy: dict[str, Any] = {"clean": "skipped", "production": "skipped"}
         extra: dict[str, Any] = {}
+        deployment_diagnostics: dict[str, Any] = {}
 
         # 1. Present
         def present():
@@ -686,9 +743,14 @@ class Orchestrator:
         image_tag = f"theseus-run-{cfg.run_id}:{nn(n)}"
         if attempt > 1:
             image_tag += f"-attempt-{attempt}"
-        status, image_id = log.run(4, "build", lambda: steps.build(self.repo, image_tag, sdir / "build.log"))
+        build_log = sdir / "build.log"
+        status, image_id = log.run(4, "build", lambda: steps.build(self.repo, image_tag, build_log))
         built = status == "ok"
         if not built:
+            diagnostic = diagnostics.from_exception(image_id, diagnostics.tail(build_log))
+            if isinstance(image_id, FileNotFoundError) and not (self.repo / "Dockerfile").is_file():
+                diagnostic["kind"] = "missing_dockerfile"
+            deployment_diagnostics["build"] = diagnostic
             deploy = {"clean": "build_failed", "production": "build_failed"}
             for i, name in ((5, "clean_stack"), (6, "clean_suites"), (7, "rollout"), (8, "persistence"),
                             (9, "seed"), (10, "load")):
@@ -708,6 +770,10 @@ class Orchestrator:
                     return o
                 log.run(6, "clean_suites", clean_suites)
             else:
+                deployment_diagnostics["clean_startup"] = {
+                    **diagnostics.from_exception(val),
+                    "readiness_seconds": diagnostics.readiness_timeout(val, self.clean),
+                }
                 log.skip(6, "clean_suites", "clean stack not healthy")
             self._down_quiet(self.clean)
 
@@ -750,9 +816,21 @@ class Orchestrator:
                 if rolled_out:
                     self.prod_image = image_tag
                 return rr
-            status, _ = log.run(7, "rollout", rollout)
+            first_startup = not self.prod_up
+            rollout_started = time.time()
+            status, outcome = log.run(7, "rollout", rollout)
             if status != "ok":
                 deploy["production"] = "rolled_back"
+                deployment_diagnostics["production_startup"] = {
+                    **diagnostics.from_exception(outcome),
+                    "phase": "first_startup" if first_startup else "rollout",
+                    "readiness_seconds": diagnostics.readiness_timeout(outcome, self.prod),
+                }
+            elif outcome["rolled_back"]:
+                deployment_diagnostics["production_startup"] = {
+                    **_rollout_diagnostic(steps.stack_dir(self.prod) / "env-events.jsonl", image_tag, rollout_started),
+                    "phase": "rollback",
+                }
 
             # 8. Persistence: check every ledger record, then write this stage's records
             if rolled_out:
@@ -824,10 +902,11 @@ class Orchestrator:
         from theseus.load.spec import find_spec as find_load_spec
 
         doc = self._record(n, commit, deploy, errors, extra, static, agent_res)
+        require_load = not cfg.no_load and find_load_spec(st.dir) is not None
         evidence = res.evidence_problems(
             doc, log.entries,
             require_seed=not cfg.no_seed and find_seed_spec(st.dir) is not None,
-            require_load=not cfg.no_load and find_load_spec(st.dir) is not None,
+            require_load=require_load,
         )
         fallbacks = getattr(steps, "fallbacks", None) or []
         evidence.extend(f"fallback: {item}" for item in fallbacks)
@@ -839,8 +918,13 @@ class Orchestrator:
             failed_steps.get(name) == "failed"
             for name in ("present", "agent", "freeze", "clean_suites", "seed", "load", "checkpoint")
         ) or (failed_steps.get("persistence") == "failed" and not extra.get("persistence_failed"))
-        if (doc["verdict"] == "pass" and evidence) or (cfg.retries and (blocked or fallbacks)):
-            doc["verdict"] = "error"
+        missing_load = require_load and deploy["production"] == "rolled_out" and "no complete load result" in evidence
+        from theseus.env.stack import BuildProxyUnavailable
+
+        if ((doc["verdict"] == "pass" and evidence) or (cfg.retries and (blocked or fallbacks))
+                or missing_load or isinstance(image_id, BuildProxyUnavailable)):
+            res.apply_verdict(doc, [*errors, *(evidence or ["Required evaluation evidence unavailable."])],
+                              require_production=True)
         res.validate(doc)
         res.write(doc, self.results)
         if checkpoint is not None and doc["verdict"] == "pass" and self._all_reference_upto(n):
@@ -850,8 +934,9 @@ class Orchestrator:
             checkpoint_meta["evidence_validated"] = bool(self.meta.get("official") and checkpoint_meta["inputs"])
             metadata.write_text(json.dumps(checkpoint_meta, indent=2) + "\n")
             self._cache_reference(n, checkpoint, verified=checkpoint_meta["evidence_validated"])
-        log.save({"fallbacks": fallbacks, "verdict": doc["verdict"], "grader_errors": errors,
-                  "evidence_errors": evidence, "submission_image_id": image_id if built else None})
+        log.save({"fallbacks": fallbacks, **_verdicts(doc), "grader_errors": errors,
+                  "evidence_errors": evidence, "submission_image_id": image_id if built else None,
+                  "deployment_diagnostics": deployment_diagnostics})
         return doc
 
     # ------------------------------------------------------------------ results
@@ -889,7 +974,7 @@ class Orchestrator:
             s["failed"] = s.get("failed", 0) + 1
             s.setdefault("failures", []).append({"id": f"{nn(n)}.persistence.ledger_write", "kind": "assertion",
                                                  "message": str(extra["persistence_failed"])[:500]})
-        doc["verdict"] = stage_verdict(doc, errors)
+        res.apply_verdict(doc, errors, require_production=True)
         return doc
 
     # ------------------------------------------------------------------ checkpoints

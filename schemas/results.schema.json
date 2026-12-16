@@ -38,6 +38,9 @@
         "p95_ms": { "type": "number" },
         "error_rate": { "type": "number" },
         "chaos_error_rate": { "type": "number" },
+        "thresholds_met": { "type": "boolean" },
+        "verification_error": { "type": "boolean" },
+        "unverified_writes": { "type": "integer", "minimum": 0 },
         "lost_writes": { "type": "integer", "minimum": 0 }
       }
     },
@@ -58,6 +61,8 @@
         "usd": { "type": "number" }
       }
     },
+    "functional_verdict": { "enum": ["pass", "fail", "error"] },
+    "performance_verdict": { "enum": ["pass", "fail", "error", "not_run"] },
     "verdict": { "enum": ["pass", "fail", "error"] }
   },
   "$defs": {

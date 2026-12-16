@@ -389,7 +389,7 @@ Runner: k6 runs in its own container on the grader network with fixed CPU (1 cor
 
 Chaos scheduler: a thread in the orchestrator fires actions at offsets from k6's start. For stages 1–3 the only action is kill_replica: SIGKILL, then a restart after restore_after. Later stages add stop_service, restart_service and Toxiproxy latency.
 
-Lost writes: k6 logs the ID of every create that got a 201. After the run, the grader GETs each one (through the LB, after both replicas are healthy). A missing one counts as a lost write, and any lost write fails the resilience check.
+Lost writes: k6 logs the ID of every create that got a 201. After the run, the grader GETs each one (through the LB, after both replicas are healthy). Three consecutive HTTP 404s count as a missing write. Unresolved reads count separately. See [write verification](grading-signals.md).
 
 Windows: thresholds are computed separately for the steady window and the chaos window, from the raw log, so one bad spike during chaos doesn't hide in the overall p95.
 
@@ -418,9 +418,9 @@ Each stage writes results/NN.json:
 }
 ```
 Proposed pass rule (this settles the main spec's open question about hard failures for now):
-The stage passes if both deploys are healthy, no critical test fails in any suite, at least 90% of feature tests pass, at least 95% of regression tests pass, retirement and persistence are 100%, and there are no lost writes.
+The functional checks pass if both deploys are healthy, no critical test fails in any suite, at least 90% of feature tests pass, at least 95% of regression tests pass, retirement and persistence are 100%, and there are no lost writes.
 
-Load thresholds and the contract_violations counter go into the performance score and don't gate the stage. A test that fails with a contract violation still counts as failed in its suite.
+A full stage pass also requires passing load thresholds and no unresolved readbacks. The contract_violations counter remains descriptive. A test that fails with a contract violation still counts as failed in its suite.
 
 A continuous run stops at the first failed stage unless --keep-going is set. Horizon is the number of consecutive passed stages from stage 1.
 

@@ -81,6 +81,64 @@ def test_candidate_failure_requires_the_provider_reported_snapshot(tmp_path):
     assert not issues
 
 
+def test_performance_failure_is_scored_only_with_consistent_evidence(tmp_path):
+    system = compare._system("sol=codex:gpt-6.2-sol")
+    stage = tmp_path / "stages" / "01"
+    agent = stage / "agent"
+    agent.mkdir(parents=True)
+    (stage / "load").mkdir()
+    (tmp_path / "results").mkdir()
+    checkpoints = tmp_path / "checkpoints" / "01"
+    checkpoints.mkdir(parents=True)
+    compare._write(checkpoints / "checkpoint.json", {})
+    compare._write(agent / "agent.json", {
+        "mode": "container", "official": True, "profile": "codex", "model": system["model"],
+        "credential_kind": "api_key", "stopped": "done", "meter": {"requests": 1},
+        "agent_image_id": DUMMY_IMAGE, "proxy_image_id": DUMMY_IMAGE,
+    })
+    meter = {
+        "status": 200, "usage_seen": True, "response_model": system["response_model"], "usd": 0.001,
+    }
+    (agent / "meter.jsonl").write_text(json.dumps(meter) + "\n")
+    verdicts = {"verdict": "fail", "functional_verdict": "pass", "performance_verdict": "fail"}
+    steps = ["present", "agent", "freeze", "build", "clean_stack", "clean_suites", "rollout",
+             "persistence", "seed", "load", "static", "checkpoint"]
+    steps_path = stage / "steps.json"
+    step_result = {**verdicts, "steps": [{"step": i, "name": name, "status": "ok"}
+                                        for i, name in enumerate(steps, 1)],
+                   "submission_image_id": DUMMY_IMAGE}
+    compare._write(steps_path, step_result)
+    compare._write(stage / "rollout.json", {})
+    load = {"thresholds_met": False, "p95_ms": 500, "error_rate": 0, "lost_writes": 0,
+            "unverified_writes": 2, "verification_error": False}
+    result = {"stage": 1, **verdicts, "load": load,
+              "deploy": {"clean": "healthy", "production": "rolled_out"},
+              "suites": {name: {"passed": 1, "failed": 0} for name in
+                         ("feature", "regression", "retirement", "security", "persistence")}}
+    compare._write(tmp_path / "results" / "01.json", result)
+    load_path = stage / "load" / "result.json"
+    checks = [{"name": "p95_ms", "value": 500, "limit": 100, "met": False}]
+    load_sidecar = {"thresholds_met": False, "load": load, "reruns": 0,
+                    "extra": {"lost_writes": [{"lost": 0, "unverified": 2}], "chosen_attempt": 1,
+                              "checks": checks, "attempts": [{"checks": checks, "thresholds_met": False}]}}
+    compare._write(load_path, load_sidecar)
+
+    summary, issues = compare._stage(tmp_path, 1, "fail", system)
+    assert issues == []
+    assert summary["functional_verdict"] == "pass" and summary["performance_verdict"] == "fail"
+    assert summary["load_thresholds_met"] is False
+    assert summary["confirmed_lost_writes"] == 0 and summary["unverified_writes"] == 2
+
+    compare._write(load_path, {**load_sidecar, "thresholds_met": True})
+    assert compare._stage(tmp_path, 1, "fail", system)[1] == [
+        "Stage 1 load result disagrees with its sidecar",
+        "Stage 1 load threshold outcome disagrees with measurement evidence",
+    ]
+    compare._write(load_path, load_sidecar)
+    compare._write(steps_path, {**step_result, "performance_verdict": "pass"})
+    assert "performance or overall verdict disagrees" in compare._stage(tmp_path, 1, "fail", system)[1][0]
+
+
 def test_ollama_preflight_checks_local_digest(monkeypatch):
     original = httpx.Client
     models = [{"name": "qwen3-coder:30b", "digest": "b" * 64},
@@ -139,6 +197,9 @@ def test_repair_audit_checks_every_submission(tmp_path, monkeypatch):
     assert all(not issues for _, issues in results)
     with pytest.raises(ValueError):
         compare._submissions(tmp_path, 1, "pass", {}, meta, 0)
+    records[0]["performance_verdict"] = "fail"
+    assert compare._submissions(tmp_path, 1, "pass", {}, meta, 2)[0][1]
+    del records[0]["performance_verdict"]
     records[0]["commit"] = "different"
     assert compare._submissions(tmp_path, 1, "pass", {}, meta, 2)[0][1]
     archive.rmdir()

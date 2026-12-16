@@ -19,7 +19,7 @@ from theseus.agents import credentials, profiles, proxyctl
 from theseus.agents.runner import UPSTREAM_ENV, UPSTREAM_NET_ENV
 from theseus.env import dockercli
 from theseus.env.stack import runs_dir
-from theseus.grader.results import MIN_PASS_RATE, evidence_problems
+from theseus.grader.results import MIN_PASS_RATE, apply_verdict, evidence_problems
 from theseus.orchestrator.lifecycle import horizon
 from theseus.orchestrator.provenance import ROOT, inputs
 
@@ -28,6 +28,7 @@ PACK = ROOT / "packs" / "twitter"
 STAGES = list(range(1, 6))
 OVERRIDES = (UPSTREAM_ENV, UPSTREAM_NET_ENV, "THESEUS_PROXY_OAUTH_BETA", "THESEUS_K6_IMAGE",
              "THESEUS_BUILD_MODE", "PYTEST_ADDOPTS")
+COMPONENTS = ("functional_verdict", "performance_verdict")
 
 
 def _git(*args: str) -> str:
@@ -225,6 +226,40 @@ def _observed_candidate_failure(result: dict) -> bool:
     return False
 
 
+def _load_audit(result: dict, sidecar: dict, *, split: bool) -> tuple[bool | None, list[str]]:
+    load = result.get("load") or {}
+    thresholds_met = sidecar.get("thresholds_met")
+    if type(thresholds_met) is not bool:
+        return None, ["missing load threshold outcome"]
+    problems = []
+    if sidecar.get("load") != load or (split and load.get("thresholds_met") is not thresholds_met):
+        problems.append("load result disagrees with its sidecar")
+    if split:
+        extra = sidecar.get("extra") or {}
+        counts = extra.get("lost_writes")
+        reruns = sidecar.get("reruns")
+        if (type(reruns) is not int or reruns not in (0, 1) or not isinstance(counts, list)
+                or len(counts) != reruns + 1 or any(not isinstance(c, dict) or
+                    any(type(c.get(k)) is not int or c[k] < 0 for k in ("lost", "unverified"))
+                    for c in counts)):
+            problems.append("missing load write verification evidence")
+        elif (sum(c["lost"] for c in counts) != load.get("lost_writes")
+              or sum(c["unverified"] for c in counts) != load.get("unverified_writes")
+              or any(c.get("verification_error") for c in counts) != load.get("verification_error", False)):
+            problems.append("load write counts disagree with verification evidence")
+        measurements = extra.get("attempts") or []
+        chosen = extra.get("chosen_attempt")
+        checks = extra.get("checks")
+        if (not isinstance(measurements, list) or type(reruns) is not int or len(measurements) != reruns + 1
+                or type(chosen) is not int or not 1 <= chosen <= len(measurements)
+                or not isinstance(checks, list)
+                or any(not isinstance(check, dict) or type(check.get("met")) is not bool for check in checks)
+                or all(check["met"] for check in checks) != thresholds_met
+                or measurements[chosen - 1] != {"checks": checks, "thresholds_met": thresholds_met}):
+            problems.append("load threshold outcome disagrees with measurement evidence")
+    return thresholds_met, problems
+
+
 def _stage(rdir: Path, n: int, verdict: str, system: dict) -> tuple[dict, list[str]]:
     label = f"{n:02d}"
     directory = rdir / "stages" / label
@@ -250,20 +285,33 @@ def _stage(rdir: Path, n: int, verdict: str, system: dict) -> tuple[dict, list[s
     if (result.get("stage") != n or result.get("verdict") != verdict or steps.get("verdict") != verdict
             or steps.get("fallbacks") or steps.get("grader_errors")):
         problems.append("inconsistent stage verdict or unavailable evaluator evidence")
+    components = {key: result.get(key) for key in COMPONENTS}
+    split = any(key in result or key in steps for key in COMPONENTS)
+    load = result.get("load") or {}
+    if split:
+        independently_scored = result.copy()
+        apply_verdict(independently_scored, [], require_production=True)
+        if (any(key not in result or independently_scored.get(key) != result[key]
+                or steps.get(key) != result[key] for key in COMPONENTS)
+                or independently_scored["verdict"] != verdict):
+            problems.append("functional, performance or overall verdict disagrees with stage evidence")
     thresholds_met = None
-    if verdict == "pass":
+    measured_failure = (split and components["functional_verdict"] == "pass"
+                        and components["performance_verdict"] == "fail")
+    load_path = directory / "load" / "result.json"
+    if verdict == "pass" or measured_failure or (split and (load or load_path.exists())):
+        sidecar = _read(load_path)
+        thresholds_met, load_problems = _load_audit(result, sidecar, split=split)
+        problems.extend(load_problems)
+    if verdict == "pass" or measured_failure:
         problems.extend(evidence_problems(result, steps.get("steps", []), require_seed=True, require_load=True))
-        load = _read(directory / "load" / "result.json")
         rollout = _read(directory / "rollout.json")
-        thresholds_met = load.get("thresholds_met")
-        if not isinstance(thresholds_met, bool):
-            problems.append("missing load threshold outcome")
         if n > 1 and (rollout.get("traffic") != "background" or not rollout.get("requests")):
             problems.append("live rollout traffic was not observed")
         if (not _image_id(steps.get("submission_image_id"))
                 or not (rdir / "checkpoints" / label / "checkpoint.json").is_file()):
-            problems.append("missing passing submission image ID or checkpoint")
-    elif verdict == "fail":
+            problems.append("missing submission image ID or checkpoint")
+    if verdict == "fail":
         # Keep independently established candidate failures scoreable. An unavailable step can
         # account for skipped later work, but it must never be treated as a candidate failure.
         infrastructure_steps = {"present", "agent", "freeze", "clean_suites", "seed", "load", "checkpoint"}
@@ -271,13 +319,17 @@ def _stage(rdir: Path, n: int, verdict: str, system: dict) -> tuple[dict, list[s
                (step.get("status") == "failed" and step.get("name") in infrastructure_steps)
                for step in steps.get("steps", [])):
             problems.append("an evaluator step failed or was unavailable")
-        if not _observed_candidate_failure(result):
+        if not measured_failure and not _observed_candidate_failure(result):
             problems.append("failure needs independent candidate/evaluator attribution")
     return {
         "stage": n, "verdict": verdict, "commit": result.get("commit"), "agent_stop": agent.get("stopped"),
+        **components,
         "cost": result.get("cost"), "proxy_requests": len(meter), "proxy_errors": len(meter) - len(successes),
         "agent_image_id": agent.get("agent_image_id"), "proxy_image_id": agent.get("proxy_image_id"),
         "submission_image_id": steps.get("submission_image_id"), "load_thresholds_met": thresholds_met,
+        "confirmed_lost_writes": load.get("lost_writes") if split else None,
+        "unverified_writes": load.get("unverified_writes") if split else None,
+        "legacy_lost_or_unverified_writes": load.get("lost_writes") if not split else None,
     }, [f"Stage {n} {problem}" for problem in dict.fromkeys(problems)]
 
 
@@ -298,7 +350,8 @@ def _submissions(rdir: Path, n: int, verdict: str, system: dict, meta: dict, ret
         expected = verdict if final else "fail"
         folder = rdir if final else base / f"{i:02d}"
         summary, issues = _stage(folder, n, expected, system)
-        if item["attempt"] != i or item["verdict"] != expected or item["commit"] != summary["commit"]:
+        if (item["attempt"] != i or item["verdict"] != expected or item["commit"] != summary["commit"]
+                or any(item.get(key) != summary.get(key) for key in COMPONENTS)):
             issues.append(f"Stage {n} attempt {i} does not match its evidence")
         summary["attempt"] = i
         audited.append((summary, issues))
@@ -349,6 +402,9 @@ def _attempt(root: Path, trial: dict, doc: dict, digest: str, system: dict) -> d
         for n in STAGES[:end]:
             if n in verdicts:
                 submissions = _submissions(rdir, n, verdicts[n], system, meta, retries)
+                final = submissions[-1][0]
+                if any((meta.get(f"{key}s") or {}).get(f"{n:02d}") != final.get(key) for key in COMPONENTS):
+                    problems.append(f"Stage {n} component verdicts disagree with the run summary.")
                 first[n] = submissions[0][0]["verdict"]
                 used += len(submissions) - 1
                 for summary, issues in submissions:

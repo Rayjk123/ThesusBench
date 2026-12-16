@@ -111,6 +111,22 @@ uv run --locked --python 3.12 python scripts/verify-release.py evidence dec14b
 ## How scoring works
 
 A continuous trial carries forward the agent's own code and production database.
+**A full stage pass requires both correctness and performance.** The report
+shows each outcome separately. An otherwise correct service that misses its
+load target can use a repair. A diagnostic without load shows `not_run` for
+performance and cannot establish a full pass.
+
+| Observation after load | Outcome |
+| --- | --- |
+| A read succeeds within three attempts | Readability confirmed |
+| Three HTTP 404s for the same tracked write | Missing write, functional failure and mandatory stop |
+| Timeouts, server errors or mixed unresolved reads | Unverified write, retryable performance failure |
+| Verification setup or health checks unavailable | Evaluation error, excluded from comparisons |
+
+Older results keep their original verdicts. Their combined lost-or-unverified
+count cannot establish how many writes were missing. See the
+[grading rules and fault controls](docs/grading-signals.md).
+
 Candidate runs now allow **one initial submission and up to two repairs per stage**.
 The first pass advances the trial. Repairs share the stage's agent budget and
 continue from the submitted code. The harness restores the pre-stage production
@@ -120,10 +136,10 @@ Before each repair, the agent gets a summary in `TICKET.md`. It identifies
 the failed checks by suite and ticket, with hints about behaviors such as
 ordering or request validation when recognizable. These hints describe symptoms.
 The agent never receives raw assertions, private inputs or test names through
-this summary. The report keeps each
-submission's verdict, and earlier evidence lives under `attempts/<stage>/<attempt>/`
+this summary. Startup feedback can include a recognized exception category
+and an approved public dependency name. The report keeps each submission's verdict, and earlier evidence lives under `attempts/<stage>/<attempt>/`
 in the run directory. Evaluator errors invalidate the run without spending a
-repair. If the load test detects lost writes, a retry-enabled run stops even
+repair. Three failed 404 checks for a tracked write stop the run even
 with `--keep-going`. External runs are unofficial because agent costs are unmetered.
 
 | Example with five stages | Score |
@@ -136,7 +152,7 @@ horizon uses the first submission at each stage. A later success after an
 exhausted stage cannot extend either streak. Use `--keep-going` to explore later
 tickets after a failure. The report also covers load, rollout behavior and persistence.
 
-Set `--retries 0` for the original single-attempt rules, or `--retries 1` for one
+Set `--retries 0` for a single submission using the current grading rules, or `--retries 1` for one
 repair. Reference validation always uses one attempt. The published trials above
 used the original rules. Their scores remain unchanged.
 

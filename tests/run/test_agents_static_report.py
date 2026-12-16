@@ -122,22 +122,28 @@ def test_report_on_minimal_run(tmp_path):
         "static": {"erosion": 0.1, "verbosity": 0.0, "loc": 10}, "verdict": "pass"}))
     (tmp_path / "results" / "02.json").write_text(json.dumps({
         "stage": 2, "commit": "def", "deploy": {"clean": "build_failed", "production": "build_failed"},
-        "suites": {}, "contract_violations": 0, "verdict": "fail"}))
+        "suites": {}, "contract_violations": 0, "verdict": "fail", "load": {"lost_writes": 6}}))
     r = build(tmp_path)
     assert r["horizon"] == 1 and r["stage_pass_rate"] == 0.5 and r["cost_total"]["usd"] == 0.5
     assert r["first_attempt_horizon"] == 1 and r["retries_used"] == 0 and r["attempt_count"] == 2
     assert r["stages"][0]["suites"]["feature"]["rate"] == 0.9
+    assert r["stages"][1]["functional_verdict"] is None
+    assert r["stages"][1]["performance_verdict"] is None
+    assert r["stages"][1]["legacy_lost_or_unverified_writes"] == 6
     _, ph = write_report(tmp_path)
     html = ph.read_text()
     assert "Horizon" in html and "01.feature.x" in html and "build_failed" in html
+    assert "Lost or unverified writes (legacy)" in html
 
 
 def test_report_counts_cost_and_submissions_across_repairs(tmp_path):
     (tmp_path / "results").mkdir()
     attempts = [
-        {"attempt": 1, "verdict": "fail", "commit": "abc",
+        {"attempt": 1, "verdict": "fail", "commit": "abc", "functional_verdict": "pass",
+         "performance_verdict": "fail",
          "usage": {"wall_seconds": 3, "tokens_in": 10, "tokens_out": 2, "tokens": 12, "usd": 0.5}},
-        {"attempt": 2, "verdict": "pass", "commit": "def",
+        {"attempt": 2, "verdict": "pass", "commit": "def", "functional_verdict": "pass",
+         "performance_verdict": "pass",
          "usage": {"wall_seconds": 2, "tokens_in": 4, "tokens_out": 1, "tokens": 5, "usd": 0.2}},
     ]
     (tmp_path / "run.json").write_text(json.dumps({
@@ -147,15 +153,21 @@ def test_report_counts_cost_and_submissions_across_repairs(tmp_path):
     }))
     (tmp_path / "results" / "01.json").write_text(json.dumps({
         "stage": 1, "commit": "def", "verdict": "pass", "cost": attempts[1]["usage"],
+        "functional_verdict": "pass", "performance_verdict": "pass",
+        "load": {"thresholds_met": True, "lost_writes": 0, "unverified_writes": 0},
     }))
     report = build(tmp_path)
     assert report["horizon"] == 1 and report["first_attempt_horizon"] == 0
     assert report["retries_used"] == 1 and report["attempt_count"] == 2
     assert report["attempts"]["01"] == attempts
+    stage = report["stages"][0]
+    assert stage["functional_verdict"] == stage["performance_verdict"] == "pass"
+    assert stage["load_thresholds_met"] is True and stage["legacy_lost_or_unverified_writes"] is None
     assert report["interrupted_attempt_count"] == 1
     assert report["cost_total"] == {"wall_seconds": 6, "tokens_in": 14, "tokens_out": 3, "usd": 0.7}
     _, html = write_report(tmp_path)
     output = html.read_text()
     for label in ("First-attempt horizon", "Horizon with repairs", "Submissions / repairs",
-                  "Interrupted submissions", "abc", "def"):
+                  "Interrupted submissions", "abc", "def", "Functional verdict", "Performance verdict",
+                  "Thresholds met", "Confirmed lost writes", "Unverified writes"):
         assert label in output

@@ -481,7 +481,7 @@ The headline number is horizon: the last stage passed before the first stage tha
  | Tokens, turns and wall-clock time per stage, and their growth
  | Efficiency
  | 
-Security is a gate and performance is a score. Mixing them into one number would hide what went wrong. The cross-pack score counts only metrics tagged with shared contradiction types, so packs with different stage counts stay comparable.
+The current [grading rules](grading-signals.md) require both a functional and a performance pass for full runs. Mixing them into one number would hide what went wrong. The cross-pack score counts only metrics tagged with shared contradiction types, so packs with different stage counts stay comparable.
 Code quality over time. Two metrics are borrowed from SlopCodeBench and tracked at every stage, as scores rather than gates:
 Structural erosion: the share of cyclomatic-complexity mass in functions with complexity above 10.
 

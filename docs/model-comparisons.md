@@ -55,8 +55,8 @@ The report lists every planned slot, verdict sequence, last verified prefix, mod
 meter evidence, and the median horizon and stage survival counts per system. It preserves
 invalid and pending attempts. IDs returned by the provider must match the declared
 snapshot. The report also verifies the agent and proxy images, runtime, budget,
-checkpoints, and rollout/load evidence. A load threshold miss is recorded separately
-under the current benchmark's performance policy. A failed build, startup, or rollout
+checkpoints, and rollout/load evidence. A measured load threshold miss fails performance and the overall stage.
+Compare scores only under the same grading policy. A failed build, startup, or rollout
 without decisive behavioral evidence needs attribution review. Review a nonzero exit
 or partial report before making a comparison claim. Report the exact per-trajectory outcomes
 and avoid broad ranking claims from three seeds. For an interrupted study, the runner

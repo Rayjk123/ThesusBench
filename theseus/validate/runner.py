@@ -318,7 +318,9 @@ def load_mutant_job(ctx: Ctx, m: Mutant) -> dict[str, Any]:
     problems = judge.load_evidence_problems({"extra": r.extra}, spec)
     if problems:
         return {"caught": False, "error": "; ".join(problems)}
-    caught = (not r.thresholds_met) or r.lost_writes > 0
+    if r.verification_error:
+        return {"caught": False, "error": "write verification unavailable"}
+    caught = (not r.thresholds_met) or r.lost_writes > 0 or r.unverified_writes > 0
     return {"caught": caught, "thresholds_met": r.thresholds_met, "load": r.as_results(),
             "checks": (r.extra or {}).get("checks"), "seed_total": seeded.total if seeded else None,
             "concurrent_projects": [b for b in busy if b != stack],

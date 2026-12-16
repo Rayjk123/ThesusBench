@@ -24,22 +24,26 @@ def http_getter(lb: str, timeout_s: float = 10) -> tuple[Getter, Callable[[], No
 
 def check_ids(ids: list, get: Getter, workers: int = 16, retries: int = 3,
               backoff_s: float = 0.5) -> dict:
-    """200 = present, 404 = lost. Anything else is retried, then counted as lost (unverified)."""
+    """A 200 confirms presence. Only consistent 404s across all probes confirm loss."""
+    if retries < 2:
+        raise ValueError("lost-write verification needs at least two probes")
+
     def one(i):
-        last = None
+        failures = []
         for attempt in range(retries):
             try:
                 s = get(i)
-            except Exception as e:  # noqa: BLE001
-                last = f"error: {type(e).__name__}"
+            except (httpx.RequestError, OSError) as e:
+                failures.append(f"error: {type(e).__name__}")
             else:
                 if s == 200:
                     return i, "ok"
-                if s == 404:
-                    return i, "missing"
-                last = f"status {s}"
-            time.sleep(backoff_s * (attempt + 1))
-        return i, last or "error"
+                failures.append(f"status {s}")
+            if attempt + 1 < retries:
+                time.sleep(backoff_s * (attempt + 1))
+        if all(failure == "status 404" for failure in failures):
+            return i, "missing"
+        return i, ", ".join(dict.fromkeys(failures))
 
     missing, unverified = [], []
     with ThreadPoolExecutor(max_workers=workers) as ex:
@@ -48,11 +52,32 @@ def check_ids(ids: list, get: Getter, workers: int = 16, retries: int = 3,
                 missing.append(i)
             elif res != "ok":
                 unverified.append((i, res))
+    return _summary(len(ids), missing, unverified)
+
+
+def _summary(checked: int, missing: list, unverified: list) -> dict:
     return {
-        "checked": len(ids),
-        "lost": len(missing) + len(unverified),
+        "checked": checked,
+        "lost": len(missing),
         "missing": len(missing),
         "unverified": len(unverified),
         "sample_missing": missing[:20],
         "sample_unverified": unverified[:5],
     }
+
+
+def verify_ids(ids: list, wait_healthy: Callable[[], None], endpoint: Callable[[], str]) -> dict:
+    """Verify acknowledged IDs through the LB after the stack passes health checks."""
+    if not ids:
+        return _summary(0, [], [])
+    try:
+        wait_healthy()
+        get, close = http_getter(endpoint())
+        try:
+            return check_ids(ids, get)
+        finally:
+            close()
+    except Exception as e:  # noqa: BLE001 - preserve the attempt when verification could not run
+        reason = f"{type(e).__name__}: {e}"[:500]
+        result = _summary(0, [], [(i, reason) for i in ids])
+        return {**result, "verification_error": reason}

@@ -80,10 +80,12 @@ def evidence_problems(doc: dict[str, Any], steps: Iterable[dict[str, Any]], *,
     return problems
 
 
-def verdict(doc: dict[str, Any], errors: list[str]) -> str:
+def _functional(doc: dict[str, Any], errors: list[str], require_production: bool) -> str:
     if errors:
         return "error"
     if doc["deploy"].get("clean") != "healthy":
+        return "fail"
+    if require_production and doc["deploy"].get("production") != "rolled_out":
         return "fail"
     if doc["deploy"].get("production") in ("rolled_back", "build_failed"):
         return "fail"
@@ -98,6 +100,39 @@ def verdict(doc: dict[str, Any], errors: list[str]) -> str:
     if lw:
         return "fail"
     return "pass"
+
+
+def _performance(load: dict[str, Any] | None) -> str:
+    if load is None:
+        return "not_run"
+    if load.get("verification_error"):
+        return "error"
+    if load.get("unverified_writes") or load.get("error_rate", 0) >= 1:
+        return "fail"
+    if not isinstance(load.get("thresholds_met"), bool):
+        return "error"
+    return "pass" if load["thresholds_met"] else "fail"
+
+
+def apply_verdict(doc: dict[str, Any], errors: list[str], *, require_production: bool = False) -> None:
+    """Score new evidence. Reports read archived verdicts without recomputing them."""
+    functional = _functional(doc, errors, require_production)
+    performance = _performance(doc.get("load"))
+    doc["functional_verdict"] = functional
+    doc["performance_verdict"] = performance
+    if "error" in (functional, performance):
+        doc["verdict"] = "error"
+    elif "fail" in (functional, performance):
+        doc["verdict"] = "fail"
+    else:
+        doc["verdict"] = "pass"
+
+
+def verdict(doc: dict[str, Any], errors: list[str]) -> str:
+    """Pure verdict helper for stage callers and standalone suite grading."""
+    result = doc.copy()
+    apply_verdict(result, errors)
+    return result["verdict"]
 
 
 def build(
@@ -132,7 +167,7 @@ def build(
     doc["contract_violations"] = sum(
         1 for s in doc["suites"].values() for f in s.get("failures", []) if f["kind"] == "contract"
     )
-    doc["verdict"] = verdict(doc, errors)
+    apply_verdict(doc, errors)
     validate(doc)
     return doc
 
