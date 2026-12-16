@@ -65,3 +65,55 @@ and 2 if it cannot establish the test conditions.
 This samples one established follower on a restored stack without concurrent
 load. Keep the result alongside the existing Stage 18 load and restart evidence.
 The sample leaves delivery across the full follower set under traffic unmeasured.
+
+## Deployment and load audit for Stages 15–18
+
+The rendered tickets give agents the approximate data size, operation mix,
+300 requests per second, p95 targets, a 0.1% error ceiling and a requirement
+to preserve acknowledged writes. The infrastructure guide describes two
+replicas, concurrent startup and the health endpoint. The following gaps
+matter when interpreting the [checkpoint experiment](twitter18-trial.md#stage-15-recovery-experiment).
+
+| What the evaluator does today | What to clarify before the next comparison |
+| --- | --- |
+| [Rollout](../theseus/env/stack.py) replaces replicas one at a time with a default readiness timeout of 120 seconds per replica. | Publish the readiness deadline, overlap with the preceding release and rollback conditions. Report which phase timed out without guessing the cause. |
+| The load profiles run for 120 seconds with 15 seconds of warmup. The [functional verdict](../theseus/grader/results.py) does not incorporate the p95 or error threshold directly. | State the duration and show separate functional and load outcomes. A functional pass alone cannot establish that the service met the traffic target. |
+| The [readback check](../theseus/load/lostwrites.py) retries transient failures up to three total attempts with a 10-second HTTP timeout. It records HTTP 404 separately from unresolved reads internally, then combines both for scoring. | Document the readback window and hard stop. Show missing and unverified counts separately. A timeout means durability could not be verified. Check evaluator health before attributing a failure to the candidate. |
+| [Load sampling](../theseus/load/windows.py) covers acknowledged creates and replies with IDs and excludes any ID targeted for deletion. | Avoid claiming that this verifies every mutation. Explicitly test relationships, counters and visibility through persistence and targeted fault cases. |
+| Stage 18 measures celebrity posting and feed latency. A successful read for a sampled follower cannot establish delivery to every follower. | Check delivery for diverse followers with both orders during load, including visibility changes, and state the sampling limits. |
+
+### Controlled checks
+
+Holding a copy of an otherwise passing Stage 15 functional result at a
+100% load error rate, we changed only the readback outcome. HTTP 200 yielded
+a functional pass. HTTP 404, repeated HTTP 503 and repeated timeouts each
+yielded a failure. Only HTTP 404 incremented the missing counter. This
+exercise called the existing check and verdict functions in memory and did
+not modify trial evidence.
+
+Before changing scoring, test a known-good implementation and deliberately
+broken variants with the same workload. Include a dropped write, a slow
+read that eventually recovers, stale reads on one replica, a failed evaluator
+connection and a service that rejects all traffic. Each should produce a
+distinct, explainable result. Publish the rules and keep exact cases private.
+
+### Startup feedback with local models
+
+Two unofficial Ollama experiments resumed the original Stage 1 submissions
+from the [first trials](first-trials.md) using updated tickets and the remaining
+eight-minute stage budget. Each used the local structured-file adapter with
+no shell access. The ticket reported that the service was unhealthy on a
+clean database and that deployment rolled back. The models did not receive
+application logs.
+
+| Model | Repair outcome | Evidence available to the operator |
+| --- | --- | --- |
+| Qwen3-Coder 30B | Two completed repairs. Neither started. | The same Motor import from PyMongo failed on both repairs. |
+| Devstral 24B | One completed repair failed startup. The second timed out before returning files. | The app still imported the missing psycopg driver. The last evaluation reused the prior code. |
+
+Neither model passed Stage 1. These experiments measure recovery from a
+specific failure with limited tools. They do not isolate the effect of richer
+feedback. A useful controlled comparison would replay identical submissions
+with the same remaining budget and provide one group a short, sanitized
+exception category and dependency name from its own application. Keep secrets,
+raw logs, grader internals, and fixture values out of feedback.

@@ -40,6 +40,14 @@ code and passed the last three stages, for **17 total passes**. The ID migration
 missed its load target despite passing the functional checks.
 [Results, deployment errors and scoring limits](docs/twitter18-trial.md)
 
+**Checkpoint recovery stayed at 14/18.** Sol repaired the Stage 15 rollout.
+Under load the grader could not verify 53 of 74 writes, triggering a stop.
+All 74 were readable after restore. A separate continuation reached Stage 18.
+[Recovery results and limitations](docs/twitter18-trial.md#stage-15-recovery-experiment)
+
+In two local recovery experiments, Qwen3-Coder 30B and Devstral 24B still
+failed to start at Stage 1. [Feedback and timeout details](docs/twitter-contract-audit.md#startup-feedback-with-local-models)
+
 ### Follow-up with clarified requirements
 
 **GPT-6.2 Sol passed 5/5 Twitter stages** in one fresh, unofficial trial. It passed
@@ -146,6 +154,14 @@ available in the candidate's Git history. [Pack and harness contract](CONTRACTS.
 
 The first release scores Twitter Stages 1–5. The repository also has development
 snapshots through Stage 18. [Release gates](docs/release-readiness.md)
+
+### Twitter roadmap
+
+Stages 19–21 introduce Redis sessions, queued notifications and communities.
+[Stages 22–30](docs/twitter-stages-22-30.md) follow the same product through
+private communities, moderation, scheduling, API changes, account deletion,
+a ranking experiment and rollback, community mergers and API retirement.
+These planned stages do not count toward current scores.
 
 ## Contributing
 
