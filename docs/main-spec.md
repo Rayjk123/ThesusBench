@@ -312,8 +312,50 @@ Twitter pack (first pack)
  | Communities that scope all data
  | Scope change across everything
  | 
+| 22
+ | Private communities and changes to membership
+ | Access control
+ |
+| 23
+ | Moderation, reports and appeals
+ | Reversible decisions
+ |
+| 24
+ | Scheduled posts with cancellation and retries
+ | Background work
+ |
+| 25
+ | Third-party API with scoped access
+ | Versioned clients
+ |
+| 26
+ | Account export and deletion
+ | Data lifecycle
+ |
+| 27
+ | Precomputed ranking experiment during a traffic spike
+ | Performance and rollout
+ |
+| 28
+ | Roll back the Stage 27 ranking while retaining new data
+ | Product rollback
+ |
+| 29
+ | Merge communities with conflicting permissions
+ | Live migration
+ |
+| 30
+ | Migrate clients and retire the legacy API
+ | Compatibility and retirement
+ |
+
+Stages 19–30 are planned. The [rollout plan for Stages 22–30](twitter-stages-22-30.md)
+defines the product changes and how to verify them. Stage 28 asks every agent
+to undo the ranking experiment introduced in Stage 27, even when that release
+passed all checks.
+
 Rate limiting and input validation are covered by the standing requirement and the security suite, not a stage of their own. The Netflix and Instagram packs follow the same format later.
-Stages 1–3 are specified in full, with API contracts, in .
+See the [Twitter pack](../packs/twitter/pack.yaml) for the current executable stages.
 
 ## Grading
 A stage passes when all three of its functional suites pass and its seeded data survives. All tests run from the harness, never from the agent's container, and the agent never sees them.
@@ -559,10 +601,10 @@ The first milestone is a runnable harness with the Twitter pack's stages 1–5 g
  | Not started
  | 
 | 14
- | Twitter stages 6–21 with reference solutions
+ | Twitter stages 6–30 with reference solutions
  | Twitter pack
  | P1
- | Not started
+ | Implemented through 18, planned through 30
  | 
 | 15
  | Ticket templating and contradiction shuffling
