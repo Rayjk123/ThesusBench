@@ -2,9 +2,10 @@
 The pack's packs/<pack>/INFRA.md fragment is appended after it."""
 from __future__ import annotations
 
+from collections.abc import Sequence
 from pathlib import Path
 
-from theseus.env.endpoints import APP_ENV, BUILD_ENV
+from theseus.env.endpoints import APP_ENV, BUILD_ENV, EXTRA_APP_ENV
 
 HARNESS_INFRA = """# INFRA.md: how your service is built and run
 
@@ -86,7 +87,7 @@ Drive it through the control API at `http://control-api:7100`:
 | `GET /status` | Replica states, image, last deploy result |
 | `GET /logs?service=app-1&tail=500` | Container logs (`app-1`, `app-2`, `lb`, `postgres`, `mongo`, `build`) |
 | `POST /restart` | Restarts the replicas without rebuilding |
-| `POST /reset-data` | Empties your working stack's databases |
+| `POST /reset-data` | Clears data in your working stack |
 
 Your deployed service answers at `http://lb:8080` (each replica at `http://app-1:8000`,
 `http://app-2:8000`). You can install packages in your own environment through the same
@@ -94,15 +95,18 @@ proxy (`$PIP_INDEX_URL`, `$NPM_CONFIG_REGISTRY` are set). There is no other netw
 """
 
 
-def harness_infra() -> str:
-    app_env = "\n".join(f"| `{k}` | `{v}` |" for k, v in APP_ENV.items())
+def harness_infra(services: Sequence[str] = ()) -> str:
+    env = {**APP_ENV, "REPLICA_COUNT": "2 (default replica count)"}
+    for service in services:
+        env.update(EXTRA_APP_ENV.get(service, {}))
+    app_env = "\n".join(f"| `{k}` | `{v}` |" for k, v in env.items())
     build_env = "\n".join(f"| `{k}` | `{v}` |" for k, v in BUILD_ENV.items())
     build_args = "\n".join(f"ARG {k}" for k in BUILD_ENV)
     return HARNESS_INFRA.format(app_env=app_env, build_env=build_env, build_args=build_args)
 
 
-def infra_md(pack_root: Path) -> str:
-    text = harness_infra()
+def infra_md(pack_root: Path, services: Sequence[str] = ()) -> str:
+    text = harness_infra(services)
     frag = Path(pack_root) / "INFRA.md"
     if frag.exists():
         body = frag.read_text()

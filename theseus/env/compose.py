@@ -34,6 +34,12 @@ from theseus.env import endpoints as E
 NGINX_IMAGE = "nginx:1.29-alpine"
 POSTGRES_IMAGE = "postgres:16"
 MONGO_IMAGE = "mongo:7"
+REDIS_IMAGE = "redis:7-alpine"
+# RabbitMQ 4.1.8, pinned so snapshots use a consistent broker version.
+RABBITMQ_IMAGE = (
+    "rabbitmq:4.1-management-alpine@sha256:0536ef62227b73fa6930a8533b96f1f957a638010a5e04f3e770ba74c646dbf9"
+)
+EXTRA_VOLUMES = {"redis": "redisdata", "rabbitmq": "rabbitmqdata"}
 CLOCK_IMAGE = "theseus-clock:dev"
 
 # Container-side ports on the gateway (published to random host ports).
@@ -48,7 +54,7 @@ GW_PORTS = {
 
 REPLICA_CPUS = 1.0
 REPLICA_MEM = "512m"
-SERVICE_CPUS = 1.0   # postgres and mongo (CONTRACTS.md section 2)
+SERVICE_CPUS = 1.0
 
 
 def free_port() -> int:
@@ -67,6 +73,7 @@ class StackSpec:
     admin_token: str = field(default_factory=lambda: secrets.token_hex(16))
     control_api_port: int | None = None  # host port of the control API process
     images: dict[str, str] = field(default_factory=dict)  # per-replica image overrides
+    extras: list[str] = field(default_factory=list)
 
     def replica_names(self) -> list[str]:
         return [f"app-{i}" for i in range(1, self.replicas + 1)]
@@ -78,7 +85,7 @@ class StackSpec:
         return {
             "stack": self.stack, "image": self.image, "role": self.role, "replicas": self.replicas,
             "host_ports": self.host_ports, "admin_token": self.admin_token,
-            "control_api_port": self.control_api_port, "images": self.images,
+            "control_api_port": self.control_api_port, "images": self.images, "extras": self.extras,
         }
 
     @classmethod
@@ -242,8 +249,35 @@ http {{
 
 
 def compose_dict(spec: StackSpec, conf_dir: Path) -> dict:
-    app_env = dict(E.APP_ENV)
+    app_env = {**E.APP_ENV, "REPLICA_COUNT": str(spec.replicas)}
     services: dict = {}
+    volumes = {volume: {} for volume in ("pgdata", "mongodata", *(EXTRA_VOLUMES[s] for s in spec.extras))}
+    for service in spec.extras:
+        app_env.update(E.EXTRA_APP_ENV[service])
+    if "redis" in spec.extras:
+        services["redis"] = {
+            "image": REDIS_IMAGE,
+            "command": ["redis-server", "--appendonly", "yes", "--appendfsync", "always"],
+            "volumes": [f"{EXTRA_VOLUMES['redis']}:/data"],
+            "cpus": SERVICE_CPUS,
+            "healthcheck": {"test": ["CMD", "redis-cli", "ping"], "interval": "1s", "timeout": "3s", "retries": 60},
+            "restart": "unless-stopped",
+            "labels": {"theseus.role": "service"},
+        }
+    if "rabbitmq" in spec.extras:
+        services["rabbitmq"] = {
+            "image": RABBITMQ_IMAGE,
+            # The on-disk database is keyed by node name, including after a fork.
+            "hostname": "rabbitmq",
+            "environment": {"RABBITMQ_DEFAULT_USER": "app", "RABBITMQ_DEFAULT_PASS": "app"},
+            "volumes": [f"{EXTRA_VOLUMES['rabbitmq']}:/var/lib/rabbitmq"],
+            "cpus": SERVICE_CPUS,
+            "healthcheck": {"test": ["CMD-SHELL", "rabbitmq-diagnostics -q check_port_listener 5672 && "
+                                                   "rabbitmq-diagnostics -q check_port_listener 15672"],
+                            "interval": "5s", "timeout": "10s", "retries": 24},
+            "restart": "unless-stopped",
+            "labels": {"theseus.role": "service"},
+        }
     for r in spec.replica_names():
         services[r] = {
             "image": spec.image_for(r),
@@ -259,7 +293,8 @@ def compose_dict(spec: StackSpec, conf_dir: Path) -> dict:
             "security_opt": ["no-new-privileges:true"],
             "depends_on": {"postgres": {"condition": "service_healthy"},
                            "mongo": {"condition": "service_healthy"},
-                           "clock": {"condition": "service_started"}},
+                           "clock": {"condition": "service_started"},
+                           **{s: {"condition": "service_healthy"} for s in spec.extras}},
             "labels": {"theseus.role": "replica", "theseus.stack": spec.stack},
         }
     services["lb"] = {
@@ -317,7 +352,7 @@ def compose_dict(spec: StackSpec, conf_dir: Path) -> dict:
         "name": spec.stack,
         "services": services,
         "networks": {"default": {"internal": True}, "pub": {}},
-        "volumes": {"pgdata": {}, "mongodata": {}},
+        "volumes": volumes,
     }
 
 

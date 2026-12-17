@@ -77,3 +77,11 @@ and empty traffic independently of host speed. Lifecycle tests cover startup
 failures, redaction, rollback, repair and hard stops. The comparison tests
 reject inconsistent evidence. The [original audit](twitter-contract-audit.md)
 documents the earlier behavior that motivated these controls.
+
+### Twitter delivery
+
+For Stage 18 with seeding and load enabled, a missed five-second delivery
+in either feed order fails functional grading even if latency passes.
+Missing or inconsistent sample evidence prevents a valid pass. The
+[delivery check](twitter-contract-audit.md#stage-18-delivery-probe) precedes
+timed traffic. Historical trial scores retain their original grading rules.

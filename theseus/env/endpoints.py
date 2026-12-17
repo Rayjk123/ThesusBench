@@ -15,6 +15,10 @@ APP_ENV = {
     "MONGO_URL": f"mongodb://{MONGO_HOST}:{MONGO_PORT}/app",
     "CLOCK_URL": f"http://{CLOCK_HOST}:{CLOCK_PORT}",
 }
+EXTRA_APP_ENV = {
+    "redis": {"REDIS_URL": "redis://redis:6379/0"},
+    "rabbitmq": {"AMQP_URL": "amqp://app:app@rabbitmq:5672/%2F"},
+}
 BUILD_ENV = {
     "PIP_INDEX_URL": f"http://{PKG_PROXY_HOST}:{PYPI_PORT}/root/pypi/+simple/",
     "PIP_TRUSTED_HOST": PKG_PROXY_HOST,  # pip ignores a plain-http index otherwise

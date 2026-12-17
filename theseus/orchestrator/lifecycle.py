@@ -289,6 +289,9 @@ class Orchestrator:
             if description:
                 lines.append(f"  - {name} diagnostic. {description}")
         load = doc.get("load") or {}
+        if (doc.get("delivery") or {}).get("passed") is False:
+            lines.append("- A large account’s post was missing or duplicated in a sampled follower’s "
+                         "ranked or chronological feed at the five-second deadline.")
         unverified = load.get("unverified_writes")
         if type(unverified) is int and unverified > 0:
             writes = "write" if unverified == 1 else "writes"
@@ -647,7 +650,12 @@ class Orchestrator:
         self._restore_checkpoint(ck, image, "resume")
         self.log(f"production restored from checkpoint {nn(n)} ({image})")
 
+    def _configure(self, stack: str, stage: int) -> None:
+        if hasattr(self.steps, "configure_services"):
+            self.steps.configure_services(stack, self.pack.stage(stage).services)
+
     def _restore_checkpoint(self, ck: Path, image: str, snapshot: str) -> None:
+        self._configure(self.prod, int(_read_json(ck / "checkpoint.json")["stage"]))
         self.steps.up(self.prod, image, "production")
         self.prod_up = True
         self.prod_image = image
@@ -686,6 +694,8 @@ class Orchestrator:
         log = StepLog(sdir / "steps.json")
         steps.fallbacks = [] if hasattr(steps, "fallbacks") else None
         st = self.pack.stage(n)
+        for stack in (self.prod, self.clean, self.working):
+            self._configure(stack, n)
         prev_dir = self.pack.stage(n - 1).dir if any(s.number == n - 1 for s in self.pack.stages) else None
         errors: list[str] = []
         deploy: dict[str, Any] = {"clean": "skipped", "production": "skipped"}
@@ -699,7 +709,7 @@ class Orchestrator:
                 ticket += "\n\n## Previous submission\n\n" + feedback + "\n"
             (self.repo / "TICKET.md").write_text(ticket)
             (self.repo / "openapi.yaml").write_text(self.pack.openapi_yaml(n))
-            (self.repo / "INFRA.md").write_text(infra_md(self.pack.root))
+            (self.repo / "INFRA.md").write_text(infra_md(self.pack.root, st.services))
             return commit_all(self.repo, f"theseus: stage {nn(n)} ticket")
         log.run(1, "present", present)
 
@@ -874,6 +884,13 @@ class Orchestrator:
                     log.skip(10, "load", "--no-load")
                 else:
                     def load():
+                        if self.pack.id == "twitter" and n == 18 and not cfg.no_seed:
+                            from theseus.data import delivery
+
+                            endpoint = _read_json(steps.stack_dir(self.prod) / "endpoints.json")["lb"]
+                            observations = delivery.sample(endpoint)
+                            (sdir / "load" / "delivery.json").write_text(json.dumps(observations, indent=2))
+                            extra["delivery"] = delivery.summary(observations)
                         r = steps.load(self.prod, st.dir, sdir / "load")
                         if r is not None:
                             extra["load"] = r.as_results()
@@ -956,6 +973,8 @@ class Orchestrator:
                             deploy={"clean": deploy["clean"]})
         doc["stage"], doc["pack"], doc["commit"] = n, self.pack.id, commit
         doc["deploy"] = {k: v for k, v in deploy.items() if v is not None}
+        if "delivery" in extra:
+            doc["delivery"] = extra["delivery"]
         if "load" in extra:
             doc["load"] = extra["load"]
         if static is not None:
@@ -1051,6 +1070,7 @@ class Orchestrator:
         commit_all(self.repo, f"theseus: stage {nn(base)} reference (forked start)")
         image = f"theseus-run-{self.cfg.run_id}:{nn(base)}-ref"
         self.steps.build(self.repo, image, self.dir / "stages" / f"fork-base-build.log")
+        self._configure(self.prod, int(_read_json(ck / "checkpoint.json")["stage"]))
         self.steps.up(self.prod, image, "production")
         self.prod_up = True
         self.prod_image = image

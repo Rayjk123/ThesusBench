@@ -169,11 +169,11 @@ available in the candidate's Git history. [Pack and harness contract](CONTRACTS.
 | `validate/report.json` | Reference, mutant, and repeat checks for pack validation. |
 
 The first release scores Twitter Stages 1–5. The repository also has development
-snapshots through Stage 18. [Release gates](docs/release-readiness.md)
+snapshots through Stage 21. [Release gates](docs/release-readiness.md)
 
 ### Twitter roadmap
 
-Stages 19–21 introduce Redis sessions, queued notifications and communities.
+[Stages 19–21](docs/twitter-contract-audit.md) test whether sessions survive a move to Redis, notifications survive a RabbitMQ outage and community posts stay in the right feeds.
 [Stages 22–30](docs/twitter-stages-22-30.md) follow the same product through
 private communities, moderation, scheduling, API changes, account deletion,
 a ranking experiment and rollback, community mergers and API retirement.

@@ -25,6 +25,12 @@ class Steps:
 
     def __init__(self) -> None:
         self.fallbacks: list[str] = []
+        self._extras: dict[str, tuple[str, ...]] = {}
+
+    def configure_services(self, stack: str, services: list[str]) -> None:
+        from theseus.env.endpoints import EXTRA_APP_ENV
+
+        self._extras[stack] = tuple(service for service in EXTRA_APP_ENV if service in services)
 
     # --- stacks ---------------------------------------------------------------
     def build(self, repo: Path, tag: str, log_path: Path) -> str:
@@ -42,7 +48,7 @@ class Steps:
     def up(self, stack: str, image: str, role: str) -> Path:
         from theseus.env import api as env
 
-        return env.up(stack, image, role)
+        return env.up(stack, image, role, extras=self._extras.get(stack, ()))
 
     def down(self, stack: str) -> None:
         from theseus.env import api as env
@@ -99,7 +105,9 @@ class Steps:
     # --- data and load ----------------------------------------------------------
     def rollout(self, stack: str, image: str, prev_stage_dir: Path | None, out_dir: Path) -> RolloutResult:
         from theseus.data import api as data
+        from theseus.env import api as env
 
+        env.ensure_extras(stack, self._extras.get(stack, ()))
         try:
             return data.rollout(stack, image, prev_stage_dir, out_dir)
         except NotImplementedError:

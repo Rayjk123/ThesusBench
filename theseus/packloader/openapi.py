@@ -72,6 +72,9 @@ def _prune(node: Any, stage: int) -> Any:
                 out[key] = props
                 continue
             out[key] = _prune(value, stage)
+            # Future parameters and headers must not change earlier operation contracts.
+            if key in ("parameters", "headers") and value and out[key] in ([], {}):
+                del out[key]
         if removed_props and isinstance(out.get("required"), list):
             out["required"] = [r for r in out["required"] if r not in removed_props]
             if not out["required"]:

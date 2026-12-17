@@ -317,3 +317,18 @@ def find_plaintext(request, theseus_endpoints):
 
     yield find
     db.close()
+
+
+@pytest.fixture
+def services(request, theseus_endpoints):
+    """Service fault tests must run alone and recover before subsequent suites."""
+    from theseus.grader.services import Services
+
+    if request.node.get_closest_marker("serial") is None:
+        pytest.fail("tests using services must be marked @pytest.mark.serial", pytrace=False)
+    control = Services(theseus_endpoints["stack"])
+    try:
+        yield control
+    finally:
+        for name in sorted(control.stopped):
+            control.start(name)

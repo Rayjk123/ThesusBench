@@ -564,3 +564,36 @@ def test_load_failure_can_be_retried_with_split_verdicts(tmp_path, attribute, va
     archived = run.dir / first["artifact_path"] / "stages" / "01" / "steps.json"
     evidence = json.loads(archived.read_text())
     assert evidence["functional_verdict"] == "pass" and evidence["performance_verdict"] == "fail"
+
+
+@pytest.mark.parametrize("miss", [False, True])
+def test_full_graph_delivery_is_graded_separately_from_latency(tmp_path, monkeypatch, miss):
+    from theseus.data import delivery
+
+    def sample(url):
+        assert url == "http://fake"
+        rows = []
+        for i in delivery.SAMPLE:
+            late = miss and i == delivery.SAMPLE[-1]
+            rows.append({"passed": not late, "celebrity_followers": 200001, "deadline_ms": 5000,
+                         "follower": delivery.seed_username(i), "post_id": str(i),
+                         "visible_after_ack_ms": {"ranked": 4, "chronological": None if late else 8}})
+        return {"passed": not miss, "observations": rows}
+
+    monkeypatch.setattr(delivery, "sample", sample)
+    o, meta, _ = _run(tmp_path, stages=(18,))
+    expected = "fail" if miss else "pass"
+    assert meta["verdicts"] == meta["functional_verdicts"] == {"18": expected}
+    assert meta["performance_verdicts"] == {"18": "pass"}
+    sidecar = json.loads((o.dir / "stages/18/load/delivery.json").read_text())
+    assert delivery.summary(sidecar)["timely"] == 5 - int(miss)
+    assert "sampled followers" in (o.dir / "report.html").read_text()
+
+
+def test_broken_delivery_fixture_is_an_evaluator_error(tmp_path, monkeypatch):
+    from theseus.data import delivery
+
+    monkeypatch.setattr(delivery, "sample", lambda _: {"observations": [], "passed": True})
+    _, meta, _ = _run(tmp_path, stages=(18,), retries=2)
+    assert meta["verdicts"] == {"18": "error"}
+    assert meta["retries_used"] == 0

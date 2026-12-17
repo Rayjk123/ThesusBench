@@ -24,6 +24,14 @@ VOLUMES = ("pgdata", "mongodata")
 HELPER_IMAGE = "alpine:3.20"
 
 
+def _services(spec: C.StackSpec) -> tuple[str, ...]:
+    return (*SERVICES, *spec.extras)
+
+
+def _volumes(spec: C.StackSpec) -> tuple[str, ...]:
+    return (*VOLUMES, *(C.EXTRA_VOLUMES[s] for s in spec.extras))
+
+
 # ---------------------------------------------------------------- paths & state
 def runs_dir() -> Path:
     return Path(os.environ.get("THESEUS_RUNS_DIR", ROOT / "runs")).resolve()
@@ -123,18 +131,19 @@ def wait_healthy(stack: str, timeout_s: float = 120) -> None:
         raise TimeoutError(f"stack {stack} not healthy after {timeout_s}s\n{_diagnose(stack)}")
 
 
-def _wait_services(stack: str, timeout_s: float = 120) -> None:
+def _wait_services(stack: str, services: tuple[str, ...], timeout_s: float = 180) -> None:
+    states = []
     deadline = time.monotonic() + timeout_s
     while time.monotonic() < deadline:
         states = []
-        for s in SERVICES:
+        for s in services:
             info = d.inspect(d.container_name(stack, s))
             h = (info or {}).get("State", {}).get("Health", {}).get("Status")
             states.append(h)
         if all(h == "healthy" for h in states):
             return
         time.sleep(0.5)
-    raise TimeoutError(f"services of {stack} not healthy: {dict(zip(SERVICES, states))}")
+    raise TimeoutError(f"services of {stack} not healthy: {dict(zip(services, states))}")
 
 
 def drain(stack: str, spec: C.StackSpec, replica: str) -> None:
@@ -209,9 +218,18 @@ def _stop_control_api(stack: str) -> None:
 
 
 # ---------------------------------------------------------------- lifecycle
-def up(stack: str, image: str, role: str = "clean", replicas: int = 2, timeout_s: float = 180) -> Path:
+def _validate_extras(extras: tuple[str, ...]) -> None:
+    unknown = set(extras).difference(C.EXTRA_VOLUMES)
+    if unknown:
+        raise ValueError(f"unknown optional services: {', '.join(sorted(unknown))}")
+
+
+def up(stack: str, image: str, role: str = "clean", replicas: int = 2, timeout_s: float = 180,
+       *, extras: tuple[str, ...] = ()) -> Path:
     if role not in ("production", "working", "clean"):
         raise ValueError(f"bad role {role!r}")
+    _validate_extras(extras)
+    extras = tuple(dict.fromkeys(extras))
     images.ensure_clock_image()
     with lock(stack):
         old = None
@@ -220,7 +238,7 @@ def up(stack: str, image: str, role: str = "clean", replicas: int = 2, timeout_s
             dc(stack, ["down", "--remove-orphans", "-t", "5"], check=False, timeout=180)
         last_err = None
         for attempt in range(4):
-            spec = C.StackSpec(stack=stack, image=image, role=role, replicas=replicas)
+            spec = C.StackSpec(stack=stack, image=image, role=role, replicas=replicas, extras=list(extras))
             if old and attempt == 0 and old.replicas == replicas:
                 spec.host_ports = dict(old.host_ports)  # keep endpoints stable across re-up
             spec.allocate_ports()
@@ -302,22 +320,54 @@ def start_replica(stack: str, replica: str) -> None:
 
 
 def restart_all(stack: str, timeout_s: float = 180) -> None:
-    """Restart the replicas, LB, Postgres and Mongo; data in volumes survives.
+    """Restart the replicas, LB and data services, preserving their volumes.
 
     The clock and the gateway are harness infrastructure and keep running, so clock
     state and published ports are unchanged.
     """
-    spec = load_spec(stack)
-    reps = spec.replica_names()
     with lock(stack):
+        spec = load_spec(stack)
+        reps = spec.replica_names()
         dc(stack, ["stop", "-t", "10", *reps], timeout=300)
-        dc(stack, ["restart", "-t", "20", *SERVICES], timeout=300)
-        _wait_services(stack)
+        dc(stack, ["restart", "-t", "20", *_services(spec)], timeout=300)
+        _wait_services(stack, _services(spec))
         dc(stack, ["start", *reps], timeout=300)
         dc(stack, ["restart", "-t", "5", "lb"], timeout=120)
         reload_proxies(stack)
         log_event(stack, "restart_all")
     wait_healthy(stack, timeout_s)
+
+
+def ensure_extras(stack: str, extras: tuple[str, ...]) -> None:
+    if not extras:
+        return
+    _validate_extras(extras)
+    extras = tuple(dict.fromkeys(extras))
+    with lock(stack):
+        spec = load_spec(stack)
+        missing = [service for service in extras if service not in spec.extras]
+        if missing:
+            spec.extras.extend(missing)
+            save_spec(spec)
+        # Retry creation after an interrupted provision. Never recreate the
+        # running replicas or databases when adding dependencies to a live stack.
+        dc(stack, ["up", "-d", "--no-deps", "--no-recreate", *extras], timeout=600)
+        _wait_services(stack, extras)
+
+
+def stop_service(stack: str, service: str) -> None:
+    with lock(stack):
+        if service not in load_spec(stack).extras:
+            raise ValueError(f"unknown optional service {service!r}")
+        dc(stack, ["stop", "-t", "30", service], timeout=120)
+
+
+def start_service(stack: str, service: str, timeout_s: float = 180) -> None:
+    with lock(stack):
+        if service not in load_spec(stack).extras:
+            raise ValueError(f"unknown optional service {service!r}")
+        dc(stack, ["start", service], timeout=120)
+        _wait_services(stack, (service,), timeout_s)
 
 
 def rolling_deploy(stack: str, image: str, health_timeout_s: int = 120) -> bool:
@@ -399,23 +449,23 @@ def snapshot(stack: str, name: str, timeout_s: float = 180) -> Path:
     services matches restore() and restart_all().
     """
     out = snapshot_dir(stack, name)
-    spec = load_spec(stack)
-    reps = spec.replica_names()
     with lock(stack):
+        spec = load_spec(stack)
+        reps = spec.replica_names()
         tmp = out.with_name(out.name + ".partial")
         shutil.rmtree(tmp, ignore_errors=True)
         tmp.mkdir(parents=True)
         dc(stack, ["stop", "-t", "10", *reps], timeout=300)
-        dc(stack, ["stop", "-t", "30", *SERVICES], timeout=300)
+        dc(stack, ["stop", "-t", "30", *_services(spec)], timeout=300)
         try:
-            for v in VOLUMES:
+            for v in _volumes(spec):
                 _helper([f"tar -C /v -czf /out/{v}.tgz ."], [f"{_volume(stack, v)}:/v:ro", f"{tmp}:/out"])
         finally:
-            dc(stack, ["start", *SERVICES], timeout=300)
-            _wait_services(stack)
+            dc(stack, ["start", *_services(spec)], timeout=300)
+            _wait_services(stack, _services(spec))
             dc(stack, ["start", *reps], timeout=300)
             reload_proxies(stack)
-        (tmp / "meta.json").write_text(json.dumps({"stack": stack, "name": name, "volumes": list(VOLUMES),
+        (tmp / "meta.json").write_text(json.dumps({"stack": stack, "name": name, "volumes": list(_volumes(spec)),
                                                    "ts": time.time()}))
         shutil.rmtree(out, ignore_errors=True)
         tmp.rename(out)
@@ -426,19 +476,28 @@ def snapshot(stack: str, name: str, timeout_s: float = 180) -> Path:
 
 def restore(stack: str, name: str, timeout_s: float = 180) -> None:
     src = snapshot_dir(stack, name)
-    if not (src / "meta.json").exists():
-        raise FileNotFoundError(f"no snapshot {name!r} for {stack} at {src}")
-    spec = load_spec(stack)
-    reps = spec.replica_names()
     with lock(stack):
+        meta_path = src / "meta.json"
+        if not meta_path.is_file():
+            raise FileNotFoundError(f"no snapshot {name!r} for {stack} at {src}")
+        spec = load_spec(stack)
+        reps = spec.replica_names()
+        volumes = _volumes(spec)
+        declared = json.loads(meta_path.read_text()).get("volumes", VOLUMES)
+        for v in volumes:
+            if (v in VOLUMES or v in declared) and not (src / f"{v}.tgz").is_file():
+                raise FileNotFoundError(f"snapshot {name!r} is missing {v}.tgz")
         # Replicas are about to be restarted on wiped data: no need for a graceful stop.
         dc(stack, ["stop", "-t", "1", *reps], timeout=300)
-        dc(stack, ["stop", "-t", "30", *SERVICES], timeout=300)
-        for v in VOLUMES:
-            _helper([f"find /v -mindepth 1 -delete && tar -C /v -xzf /in/{v}.tgz"],
-                    [f"{_volume(stack, v)}:/v", f"{src}:/in:ro"])
-        dc(stack, ["start", *SERVICES], timeout=300)
-        _wait_services(stack)
+        dc(stack, ["stop", "-t", "30", *_services(spec)], timeout=300)
+        for v in volumes:
+            if (src / f"{v}.tgz").is_file():
+                _helper([f"find /v -mindepth 1 -delete && tar -C /v -xzf /in/{v}.tgz"],
+                        [f"{_volume(stack, v)}:/v", f"{src}:/in:ro"])
+            else:
+                _helper(["find /v -mindepth 1 -delete"], [f"{_volume(stack, v)}:/v"])
+        dc(stack, ["start", *_services(spec)], timeout=300)
+        _wait_services(stack, _services(spec))
         dc(stack, ["start", *reps], timeout=300)
         reload_proxies(stack)
         log_event(stack, "restore", name=name)
@@ -446,16 +505,16 @@ def restore(stack: str, name: str, timeout_s: float = 180) -> None:
 
 
 def reset_data(stack: str, timeout_s: float = 180) -> None:
-    """Wipe Postgres and Mongo to brand-new empty databases, then restart replicas."""
-    spec = load_spec(stack)
-    reps = spec.replica_names()
+    """Empty the volumes of all data services, then restart replicas."""
     with lock(stack):
+        spec = load_spec(stack)
+        reps = spec.replica_names()
         dc(stack, ["stop", "-t", "1", *reps], timeout=300)
-        dc(stack, ["stop", "-t", "30", *SERVICES], timeout=300)
-        for v in VOLUMES:
+        dc(stack, ["stop", "-t", "30", *_services(spec)], timeout=300)
+        for v in _volumes(spec):
             _helper(["find /v -mindepth 1 -delete"], [f"{_volume(stack, v)}:/v"])
-        dc(stack, ["start", *SERVICES], timeout=300)
-        _wait_services(stack)
+        dc(stack, ["start", *_services(spec)], timeout=300)
+        _wait_services(stack, _services(spec))
         dc(stack, ["start", *reps], timeout=300)
         reload_proxies(stack)
         log_event(stack, "reset_data")

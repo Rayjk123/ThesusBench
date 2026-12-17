@@ -1,0 +1,12 @@
+users:
+  target_total: 200002
+  concurrency: 12
+messages:
+  target_total: 100000
+  concurrency: 32
+  span: 365d
+  authors: {distribution: zipf, s: 1.1}
+follows:
+  target_total: 200001
+  largest_inbound: 200001
+  max_outbound: 500

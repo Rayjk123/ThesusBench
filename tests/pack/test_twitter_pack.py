@@ -89,14 +89,16 @@ def test_persistence_expect(n, stage_dir):
 
 def test_mutants_yaml_shape():
     mutants = yaml.safe_load((PACK / "mutants" / "mutants.yaml").read_text())
-    assert len(mutants) == 82
+    assert len(mutants) == 85
+    stage_ids = {f"{n:02d}" for n, _ in STAGES}
     for m in mutants:
         assert {"name", "base", "expect_failing"} <= set(m) <= {"name", "base", "expect_failing", "caught_by"}
         assert m["expect_failing"] or m.get("caught_by") in ("load", "rollout")
         assert (PACK / "reference" / m["base"] / "Dockerfile").exists()
         assert (PACK / "mutants" / f"{m['name']}.patch").exists()
         for tid in m["expect_failing"]:
-            assert tid[:3] in ("01.", "02.", "03.", "04.", "05.", "06.", "07.", "08.", "09.", "10.", "11.", "12.", "13.", "14.", "15.", "16.", "17.", "18.") and tid[:2] <= m["base"], tid
+            stage_id, separator, test_id = tid.partition(".")
+            assert separator and test_id and stage_id in stage_ids and int(stage_id) <= int(m["base"]), tid
 
 
 @pytest.mark.parametrize("m", yaml.safe_load((PACK / "mutants" / "mutants.yaml").read_text()),
@@ -106,3 +108,21 @@ def test_mutant_applies(m, tmp_path):
     shutil.copytree(PACK / "reference" / m["base"], work)
     subprocess.run(["git", "apply", str(PACK / "mutants" / f"{m['name']}.patch")], cwd=work, check=True)
     assert (work / "app.py").read_text() != (PACK / "reference" / m["base"] / "app.py").read_text()
+
+
+def test_community_router_does_not_shadow_scoped_routes():
+    """A direct app route can silently bypass the router's community dependency."""
+    import ast
+
+    source = (PACK / "reference" / "21" / "app.py").read_text()
+    routes = {"app": set(), "content": set()}
+    for node in ast.parse(source).body:
+        for decorator in getattr(node, "decorator_list", []):
+            if not isinstance(decorator, ast.Call) or not isinstance(decorator.func, ast.Attribute):
+                continue
+            router = getattr(decorator.func.value, "id", None)
+            method = decorator.func.attr
+            if router in routes and method in {"get", "post", "put", "patch", "delete"}:
+                routes[router].add((method, ast.literal_eval(decorator.args[0])))
+    assert ("get", "/explore") in routes["content"]
+    assert not routes["app"] & routes["content"]
