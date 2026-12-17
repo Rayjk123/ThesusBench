@@ -1,6 +1,6 @@
 --- a/app.py
 +++ b/app.py
-@@ -1816,7 +1816,7 @@
+@@ -1803,7 +1803,7 @@
          target_id = target[0]
          if target_id == uid:
              raise ApiError(403, "forbidden", "the community owner must remain a member")

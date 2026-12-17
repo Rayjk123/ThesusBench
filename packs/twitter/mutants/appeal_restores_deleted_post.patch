@@ -1,6 +1,6 @@
 --- a/app.py
 +++ b/app.py
-@@ -2627,3 +2627,3 @@
+@@ -2602,3 +2602,3 @@
              conn.execute("UPDATE moderation_decisions SET status = 'restored' WHERE id = %s", (did,))
 -            conn.execute("UPDATE messages SET moderation_hidden = FALSE WHERE id = %s", (mid,))
 +            conn.execute("UPDATE messages SET moderation_hidden = FALSE, deleted_at = NULL WHERE id = %s", (mid,))

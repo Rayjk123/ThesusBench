@@ -51,7 +51,6 @@ REPLICA = os.environ.get("REPLICA")
 REPLICA_COUNT = int(os.environ.get("REPLICA_COUNT", "2" if REPLICA else "1"))
 REDIS_CUTOVER_LOCK = MIGRATION_LOCK_ID + 19
 redis_active = False
-community_scopes_ready = False
 SESSION_TTL = timedelta(days=30)
 EDIT_WINDOW = timedelta(minutes=5)
 THROTTLE_FAILURES = 5
@@ -676,9 +675,8 @@ async def notification_worker(stop: asyncio.Event) -> None:
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    global pool, clock_client, session_store, redis_active, community_scopes_ready
+    global pool, clock_client, session_store, redis_active
     redis_active = False
-    community_scopes_ready = False
     pool = ConnectionPool(DATABASE_URL, min_size=1, max_size=20, open=False, timeout=10)
     pool.open(wait=False)
     clock_client = httpx.Client(base_url=CLOCK_URL, timeout=5)
@@ -766,8 +764,6 @@ async def bind_community(request: Request):
     slug = values[0]
     if await run_in_threadpool(db_community, slug, await viewer_id(request)) is None:
         raise community_not_found()
-    if request.method in {"POST", "PATCH", "PUT", "DELETE"}:
-        await require_community_rollout()
     token = community.set(slug)
     try:
         yield
@@ -1348,14 +1344,7 @@ def all_replicas_have(header: str, value: str) -> bool:
     return True
 
 
-async def require_community_rollout() -> None:
-    global community_scopes_ready
-    if not community_scopes_ready:
-        community_scopes_ready = await run_in_threadpool(all_replicas_have, "X-Twitter-Community-Scopes", "1")
-        if not community_scopes_ready:
-            raise ApiError(503, "community_unavailable", "community writes require all replicas to be upgraded")
-
-
+# Stage 21 already enforces community scope. Peer replacement must not pause existing writes.
 async def require_privacy_rollout() -> None:
     # Notification consumers run inside the same app replicas and are upgraded with them.
     if not await run_in_threadpool(all_replicas_have, PRIVACY_HEADER, "1"):
@@ -1634,7 +1623,6 @@ def db_set_membership(slug: str, uid: int, joining: bool) -> None:
 @app.post("/communities")
 async def create_community(request: Request) -> Response:
     user, _ = await require_user(request)
-    await require_community_rollout()
     data = await read_json_object(request)
     unknown = data.keys() - {"slug", "name", "visibility"}
     if unknown:
@@ -1673,7 +1661,6 @@ async def get_community(slug: str, request: Request) -> Response:
 @app.delete("/communities/{slug}/membership")
 async def set_membership(slug: str, request: Request) -> Response:
     user = await privacy_actor(request, slug)
-    await require_community_rollout()
     data = await read_json_object(request, allow_empty=True)
     if data:
         raise ApiError(400, "unknown_field", "membership requests do not take fields",

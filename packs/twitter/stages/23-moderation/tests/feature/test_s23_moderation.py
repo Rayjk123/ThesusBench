@@ -11,7 +11,7 @@ pytestmark = [pytest.mark.stage(23), pytest.mark.suite("feature")]
 
 
 def open_community(owner, *members, private=False):
-    slug = "moderate-" + uuid4().hex
+    slug = "mod-" + uuid4().hex
     community = f"/communities/{slug}"
     created = owner.post("/communities", json={
         "slug": slug, "name": "Moderation", "visibility": "private" if private else "public",
@@ -89,7 +89,8 @@ def test_hide_filters_reads_and_cursors_and_appeal_preserves_blocks(api, replica
     reply = post(reader, scoped, "Visible surviving reply", message + "/replies")
     newest = post(author, scoped, f"{word} newer")
     assert reader.put(f"/messages/{newest}/bookmark", params=scoped).status_code == 204
-    assert reader.get(message + "/likes", params=scoped).json() == {"like_count": 1}
+    assert reader.get(message + "/likes", params=scoped).status_code == 403
+    assert author.get(message + "/likes", params=scoped).json() == {"like_count": 1}
     assert items(reader.get(message + "/replies", params=scoped))[0]["id"] == reply
 
     def inbox_contains_target():

@@ -51,7 +51,6 @@ REPLICA = os.environ.get("REPLICA")
 REPLICA_COUNT = int(os.environ.get("REPLICA_COUNT", "2" if REPLICA else "1"))
 REDIS_CUTOVER_LOCK = MIGRATION_LOCK_ID + 19
 redis_active = False
-community_scopes_ready = False
 SESSION_TTL = timedelta(days=30)
 EDIT_WINDOW = timedelta(minutes=5)
 THROTTLE_FAILURES = 5
@@ -738,9 +737,8 @@ async def notification_worker(stop: asyncio.Event) -> None:
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    global pool, clock_client, session_store, redis_active, community_scopes_ready
+    global pool, clock_client, session_store, redis_active
     redis_active = False
-    community_scopes_ready = False
     pool = ConnectionPool(DATABASE_URL, min_size=1, max_size=20, open=False, timeout=10)
     pool.open(wait=False)
     clock_client = httpx.Client(base_url=CLOCK_URL, timeout=5)
@@ -828,8 +826,6 @@ async def bind_community(request: Request):
     slug = values[0]
     if await run_in_threadpool(db_community, slug, await viewer_id(request)) is None:
         raise community_not_found()
-    if request.method in {"POST", "PATCH", "PUT", "DELETE"}:
-        await require_community_rollout()
     token = community.set(slug)
     try:
         yield
@@ -1409,20 +1405,7 @@ def all_replicas_have(header: str, value: str) -> bool:
     return True
 
 
-async def require_community_rollout() -> None:
-    global community_scopes_ready
-    if not community_scopes_ready:
-        community_scopes_ready = await run_in_threadpool(all_replicas_have, "X-Twitter-Community-Scopes", "1")
-        if not community_scopes_ready:
-            raise ApiError(503, "community_unavailable", "community writes require all replicas to be upgraded")
-
-
-async def require_privacy_rollout() -> None:
-    # Notification consumers run inside the same app replicas and are upgraded with them.
-    if not await run_in_threadpool(all_replicas_have, PRIVACY_HEADER, "1"):
-        raise ApiError(503, "community_privacy_unavailable", "community privacy requires all replicas to be upgraded")
-
-
+# Stage 22 already enforces community scope and privacy. Peer replacement must not pause existing writes.
 def use_redis_sessions() -> bool:
     global redis_active
     if redis_active:
@@ -1696,7 +1679,6 @@ def db_set_membership(slug: str, uid: int, joining: bool) -> None:
 @app.post("/communities")
 async def create_community(request: Request) -> Response:
     user, _ = await require_user(request)
-    await require_community_rollout()
     data = await read_json_object(request)
     unknown = data.keys() - {"slug", "name", "visibility"}
     if unknown:
@@ -1713,8 +1695,6 @@ async def create_community(request: Request) -> Response:
         raise ApiError(400, "validation_failed", "invalid community name",
                        [{"field": "name", "issue": "invalid"}])
     visibility = parse_visibility(data.get("visibility", "public"))
-    if visibility == "private":
-        await require_privacy_rollout()
     if not await run_in_threadpool(db_create_community, slug, name, user["id"], visibility):
         if await run_in_threadpool(db_community, slug, user["id"]) is None:
             raise community_not_found()
@@ -1735,7 +1715,6 @@ async def get_community(slug: str, request: Request) -> Response:
 @app.delete("/communities/{slug}/membership")
 async def set_membership(slug: str, request: Request) -> Response:
     user = await privacy_actor(request, slug)
-    await require_community_rollout()
     data = await read_json_object(request, allow_empty=True)
     if data:
         raise ApiError(400, "unknown_field", "membership requests do not take fields",
@@ -1790,7 +1769,6 @@ async def privacy_actor(request: Request, slug: str, *, invitation_route: bool =
 @app.patch("/communities/{slug}")
 async def change_visibility(slug: str, request: Request) -> Response:
     user = await privacy_actor(request, slug)
-    await require_privacy_rollout()
     data = await read_json_object(request)
     if data.keys() != {"visibility"}:
         raise ApiError(400, "validation_failed", "provide only visibility",
@@ -1889,7 +1867,6 @@ def db_revoke_member(slug: str, uid: int, username: str) -> None:
 @app.post("/communities/{slug}/invitations")
 async def create_invitation(slug: str, request: Request) -> Response:
     user = await privacy_actor(request, slug)
-    await require_privacy_rollout()
     data = await read_json_object(request)
     username, expires_in = data.get("username"), data.get("expires_in", INVITATION_TTL)
     if data.keys() - {"username", "expires_in"}:
@@ -1916,7 +1893,6 @@ async def get_invitation(slug: str, event_id: str, request: Request) -> Response
 @app.delete("/communities/{slug}/invitations/{event_id}")
 async def act_on_invitation(slug: str, event_id: str, request: Request) -> Response:
     user = await privacy_actor(request, slug, invitation_route=True)
-    await require_privacy_rollout()
     if request.method == "DELETE":
         decision = "revoked"
     else:
@@ -1928,7 +1904,6 @@ async def act_on_invitation(slug: str, event_id: str, request: Request) -> Respo
 @app.delete("/communities/{slug}/members/{username}")
 async def revoke_member(slug: str, username: str, request: Request) -> Response:
     user = await privacy_actor(request, slug)
-    await require_privacy_rollout()
     if not USERNAME_RE.fullmatch(username):
         raise ApiError(404, "not_found", "user not found")
     await run_in_threadpool(db_revoke_member, slug, user["id"], username)

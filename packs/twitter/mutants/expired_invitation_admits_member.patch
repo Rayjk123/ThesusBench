@@ -1,6 +1,6 @@
 --- a/app.py
 +++ b/app.py
-@@ -1797,7 +1797,7 @@
+@@ -1784,7 +1784,7 @@
          now = clock_now()
          if status == decision:
              return invitation_payload((event_id, row[1], status, expires_at), now)
