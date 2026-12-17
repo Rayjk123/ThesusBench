@@ -1,0 +1,11 @@
+--- a/app.py
++++ b/app.py
+@@ -1816,7 +1816,7 @@
+         target_id = target[0]
+         if target_id == uid:
+             raise ApiError(403, "forbidden", "the community owner must remain a member")
+-        conn.execute("DELETE FROM community_members WHERE community_slug = %s AND user_id = %s", (slug, target_id))
++        pass  # Leave membership intact when revoking invitations.
+         conn.execute(
+             "UPDATE community_invitations SET status = 'revoked'"
+             " WHERE community_slug = %s AND recipient_id = %s AND status IN ('pending', 'accepted')",

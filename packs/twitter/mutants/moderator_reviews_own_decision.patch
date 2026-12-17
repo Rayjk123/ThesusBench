@@ -1,0 +1,11 @@
+--- a/app.py
++++ b/app.py
+@@ -2610,7 +2610,7 @@
+         if target is None:
+             raise moderation_missing("appeal")
+         mid, did, deciding_moderator = target
+-        if uid == deciding_moderator:
++        if uid is None:
+             raise ApiError(403, "forbidden", "a different moderator must resolve the appeal")
+         current = to_appeal(conn.execute(
+             f"SELECT {APPEAL_COLUMNS} FROM moderation_appeals WHERE id = %s", (aid,),

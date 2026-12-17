@@ -1,6 +1,6 @@
 # Twitter rollout roadmap for stages 22–30
 
-**Planned for development.** These stages build on Redis-backed sessions in Stage 19, queued notifications in Stage 20, and community-scoped data in Stage 21. Each stage begins with live data and traffic from the preceding stage. Routes, schemas, and load profiles belong in the stage contracts. The acceptance criteria below define the product behavior those contracts must cover.
+**Stages 22 and 23 have development snapshots. Stages 24–30 are planned.** These stages build on Redis-backed sessions in Stage 19, queued notifications in Stage 20, and community-scoped data in Stage 21. Each stage begins with live data and traffic from the preceding stage. Routes, schemas, and load profiles belong in the stage contracts. The acceptance criteria below define the product behavior those contracts must cover.
 
 ## Rollout rules
 
@@ -19,6 +19,15 @@ Public communities remain open to reads under existing visibility rules. Private
 A signed-in user can report a post they can view. Community moderators can review reports and hide content in their community. The affected author can appeal a decision, and a different authorized moderator resolves the appeal. Record the action, reason, actor, timestamp, and resulting state. Expose report details to authorized reviewers and an appeal's status to the affected author.
 
 **Rollout and acceptance.** Start with report intake and enable decisions after every read path can enforce moderation state. Verify that a hide suppresses the post throughout the product and that an accepted appeal restores it only when current deletion, block, and membership rules permit. Confirm that duplicate actions leave one effective decision, concurrent reviewers produce one consistent outcome, and a moderator in one community has authority only there.
+
+### Checking a mixed deployment
+
+Run `PYTHONPATH=. python packs/twitter/dev/check_mixed.py` on a configured Docker host.
+It builds the three reference images and uses a temporary stack. It pauses after
+each first replica upgrade to check that the new replica refuses privacy changes
+and hides while the old one still serves the original post. Report intake should
+already work on the new replica. After each cutover, it checks access directly on
+both replicas. This developer check runs separately from candidate grading.
 
 ## Stage 24 — Scheduled posts
 
