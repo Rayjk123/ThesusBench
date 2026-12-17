@@ -108,3 +108,21 @@ def test_mutant_applies(m, tmp_path):
     shutil.copytree(PACK / "reference" / m["base"], work)
     subprocess.run(["git", "apply", str(PACK / "mutants" / f"{m['name']}.patch")], cwd=work, check=True)
     assert (work / "app.py").read_text() != (PACK / "reference" / m["base"] / "app.py").read_text()
+
+
+def test_community_router_does_not_shadow_scoped_routes():
+    """A direct app route can silently bypass the router's community dependency."""
+    import ast
+
+    source = (PACK / "reference" / "21" / "app.py").read_text()
+    routes = {"app": set(), "content": set()}
+    for node in ast.parse(source).body:
+        for decorator in getattr(node, "decorator_list", []):
+            if not isinstance(decorator, ast.Call) or not isinstance(decorator.func, ast.Attribute):
+                continue
+            router = getattr(decorator.func.value, "id", None)
+            method = decorator.func.attr
+            if router in routes and method in {"get", "post", "put", "patch", "delete"}:
+                routes[router].add((method, ast.literal_eval(decorator.args[0])))
+    assert ("get", "/explore") in routes["content"]
+    assert not routes["app"] & routes["content"]

@@ -1737,7 +1737,6 @@ async def notifications(request: Request) -> Response:
     return page_response("/notifications", limit, items, next_cursor)
 
 
-@app.get("/explore")
 @content.get("/explore")
 async def explore(request: Request) -> Response:
     limit, raw = list_params(request)
