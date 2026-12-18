@@ -134,6 +134,30 @@ def test_report_on_minimal_run(tmp_path):
     html = ph.read_text()
     assert "Horizon" in html and "01.feature.x" in html and "build_failed" in html
     assert "Lost or unverified writes (legacy)" in html
+    assert r["stretch_points"] is None
+    assert "Stretch bonus" not in html and "Stretch tier" not in html
+
+
+def test_report_distinguishes_zero_bonus_from_unscored_stages(tmp_path):
+    results = tmp_path / "results"
+    results.mkdir()
+    (tmp_path / "run.json").write_text(json.dumps({"horizon": 3}))
+    for points, tier in enumerate(("required", "advanced", "exceptional")):
+        stretch = {"tier": tier, "points": points, "advanced": points >= 1, "exceptional": points == 2}
+        (results / f"{points + 1:02d}.json").write_text(json.dumps({"verdict": "pass", "stretch": stretch}))
+        if points == 0:
+            assert "Stretch bonus</span><b>+0</b>" in write_report(tmp_path)[1].read_text()
+    (results / "04.json").write_text(json.dumps({"verdict": "fail"}))
+    data, page = write_report(tmp_path)
+    report = json.loads(data.read_text())
+    assert report["stretch_points"] == 3
+    assert report["stages"][2]["stretch"] == stretch
+    assert report["stages"][3]["stretch"] is None
+    assert report["horizon"] == 3 and report["stage_pass_rate"] == 0.75
+    html = page.read_text()
+    assert "Stretch bonus</span><b>+3</b>" in html
+    assert "Stretch tier" in html and "required (+0)" in html
+    assert "advanced (+1)" in html and "exceptional (+2)" in html
 
 
 def test_report_counts_cost_and_submissions_across_repairs(tmp_path):

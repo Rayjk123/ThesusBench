@@ -16,3 +16,4 @@ thresholds:
   p95_by_name: {login: 500}
   error_rate: 0.001
 lost_writes: check
+stretch: v1

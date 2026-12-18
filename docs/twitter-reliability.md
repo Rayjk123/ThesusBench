@@ -6,6 +6,37 @@ Traffic section comes from the same configuration as the grader. Earlier trial
 scores keep their original workloads and grading rules. Compare results only
 within the same revision, hardware class and attempt budget.
 
+## Stretch targets
+
+All 23 development stages opt into `stretch: v1` in their load files. The
+generated ticket lists exact targets before the agent starts. Required still
+means the stage passed. Advanced earns one point and Exceptional earns two
+points total. Each tier requires every applicable limit in its column.
+
+| Measurement | Advanced | Exceptional |
+| --- | ---: | ---: |
+| Stage p95 response time, same request scope as Required | 25% of required limit, capped at 12 ms | 10% of required limit, capped at 6 ms |
+| Each separately timed operation | 25% of its limit | 10% of its limit |
+| Steady error rate | 0.05% | 0% |
+| Error rate during an outage | 0.5% | 0% |
+| Recovery after restart | 50% of deadline | 25% of deadline |
+| Dropped load generator iterations | 0 | 0 |
+
+Limits include equality. Stage 1 uses a 15-second deadline solely for computing
+the bonus. For example, Stage 23 at 354 requests per second needs a feed p95
+of at most 12.5 ms for Advanced or 5 ms for Exceptional. Its corresponding
+recovery limits are 7.5 and 3.75 seconds. The usual Redis outage exception
+still applies.
+
+Only a passing stage with full seed and load is eligible. The grader uses the
+same selected load attempt for every metric. Missing bonus measurements leave
+the stage unscored. A missed target never triggers a retry or blocks the next
+stage. A successful repair can earn points once. The report sums final stage
+bonuses in `stretch_points` and shows each tier in `stretch`. Archived results
+without these fields remain unscored. Compare bonuses on the same stages and
+hardware. These targets measure performance at the published rate and make no
+claim about the maximum traffic a service could handle.
+
 ## Current development workload
 
 Each run lasts 120 seconds, including 15 seconds of warmup. The load generator

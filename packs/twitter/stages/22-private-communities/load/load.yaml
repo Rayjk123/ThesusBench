@@ -24,3 +24,4 @@ thresholds:
   p95_by_name: {feed: 50, chronological: 50, celebrity_post: 200, community_post: 200}
   error_rate: 0.001
 lost_writes: check
+stretch: v1

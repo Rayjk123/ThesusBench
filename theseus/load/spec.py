@@ -66,6 +66,8 @@ class LoadSpec:
     lost_writes: bool = True
     chaos_recovery_s: float | None = None
 
+    stretch: bool = False
+
     @property
     def script_path(self) -> Path:
         return self.dir / self.script
@@ -125,8 +127,10 @@ def load_spec(path: Path) -> LoadSpec:
         chaos=sorted(actions, key=lambda a: a.at_s),
         chaos_error_rate=(during or {}).get("error_rate"),
         lost_writes=str(raw.get("lost_writes", "check")) == "check",
-        chaos_recovery_s=recovery,
+        chaos_recovery_s=recovery, stretch=raw.get("stretch") == "v1",
     )
+    if "stretch" in raw and (not spec.stretch or not spec.p95_ms or spec.error_rate is None):
+        raise LoadSpecError(f"{path}: stretch requires v1 and p95_ms and error_rate thresholds")
     if "login" in mix and spec.tokens < 1:
         raise LoadSpecError(f"{path}: the login op needs tokens >= 1 (users to log in as)")
     if "walk" in mix and spec.walk_pages < 1:

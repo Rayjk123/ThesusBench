@@ -919,7 +919,8 @@ class Orchestrator:
         from theseus.load.spec import find_spec as find_load_spec
 
         doc = self._record(n, commit, deploy, errors, extra, static, agent_res)
-        require_load = not cfg.no_load and find_load_spec(st.dir) is not None
+        load_spec = None if cfg.no_load else find_load_spec(st.dir)
+        require_load = load_spec is not None
         evidence = res.evidence_problems(
             doc, log.entries,
             require_seed=not cfg.no_seed and find_seed_spec(st.dir) is not None,
@@ -942,6 +943,12 @@ class Orchestrator:
                 or missing_load or isinstance(image_id, BuildProxyUnavailable)):
             res.apply_verdict(doc, [*errors, *(evidence or ["Required evaluation evidence unavailable."])],
                               require_production=True)
+        if load_spec and not cfg.no_seed and doc["verdict"] == doc["performance_verdict"] == "pass":
+            from theseus.load.stretch import score
+
+            bonus = score(load_spec, extra.get("load_extra", {}))
+            if bonus is not None:
+                doc["stretch"] = bonus
         res.validate(doc)
         res.write(doc, self.results)
         if checkpoint is not None and doc["verdict"] == "pass" and self._all_reference_upto(n):

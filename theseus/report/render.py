@@ -57,7 +57,7 @@ def build(run_dir: Path) -> dict[str, Any]:
                 totals["usd"] += cost["usd"]
                 has_usd = True
         stages.append({
-            "delivery": r.get("delivery"),
+            "delivery": r.get("delivery"), "stretch": r.get("stretch"),
             "chaos_recovery": (measurement.get("extra") or {}).get("chaos_recovery") or [],
             "stage": n, "verdict": r.get("verdict"), "commit": r.get("commit"), "deploy": r.get("deploy") or {},
             "functional_verdict": r.get("functional_verdict"), "performance_verdict": r.get("performance_verdict"),
@@ -82,11 +82,13 @@ def build(run_dir: Path) -> dict[str, Any]:
                 has_usd = True
     totals["wall_seconds"] = round(totals["wall_seconds"], 1)
     totals["usd"] = round(totals["usd"], 6) if has_usd else None
+    stretch_points = [s["stretch"]["points"] for s in stages if s["stretch"]]
     passed = sum(1 for s in stages if s["verdict"] == "pass")
     return {
         "run": meta.get("run"), "pack": meta.get("pack"), "agent": meta.get("agent"), "model": meta.get("model"),
         "from": meta.get("from"), "stages_planned": meta.get("stages"),
         "horizon": meta.get("horizon"), "stage_pass_rate": round(passed / len(stages), 4) if stages else None,
+        "stretch_points": sum(stretch_points) if stretch_points else None,
         "first_attempt_horizon": meta.get("first_attempt_horizon", meta.get("horizon")),
         "retries": meta.get("retries", 0), "retries_used": meta.get("retries_used", 0),
         "attempt_count": sum(len(rows) for rows in attempts.values()) + sum(
@@ -130,6 +132,9 @@ code{font-size:12px}details{margin:6px 0}
 <div class="kpi"><span class="muted">Submissions / repairs</span><b>{{ r.attempt_count }} / {{ r.retries_used }}</b></div>
 {% endif %}
 <div class="kpi"><span class="muted">Stages passed</span><b>{{ r.stages|selectattr("verdict","equalto","pass")|list|length }} / {{ r.stages|length }}</b></div>
+{% if r.stretch_points is not none %}
+<div class="kpi"><span class="muted">Stretch bonus</span><b>+{{ r.stretch_points }}</b></div>
+{% endif %}
 <div class="kpi"><span class="muted">Wall time</span><b>{{ "%.0f"|format(r.cost_total.wall_seconds) }} s</b></div>
 <div class="kpi"><span class="muted">Tokens in / out</span><b>{{ r.cost_total.tokens_in }} / {{ r.cost_total.tokens_out }}</b></div>
 <div class="kpi"><span class="muted">Cost</span><b>{% if r.cost_total.usd is not none %}${{ "%.4f"|format(r.cost_total.usd) }}{% else %}–{% endif %}</b></div>
@@ -141,10 +146,16 @@ code{font-size:12px}details{margin:6px 0}
 {% if r.fork_base %}<p class="muted">Forked from the stage {{ r.fork_base.stage }} reference checkpoint <code>{{ r.fork_base.checkpoint }}</code>.</p>{% endif %}
 
 <h2>Stages</h2><div class="wrap"><table>
-<tr><th>Stage</th><th>Overall verdict</th><th>Functional verdict</th><th>Performance verdict</th><th>Commit</th>{% for s in suites %}<th>{{ s }}</th>{% endfor %}<th>Contract</th><th>Clean deploy</th><th>Production</th><th>Rollout errors</th></tr>
+<tr><th>Stage</th><th>Overall verdict</th><th>Functional verdict</th><th>Performance verdict</th>
+{% if r.stretch_points is not none %}<th>Stretch tier</th>{% endif %}
+<th>Commit</th>{% for s in suites %}<th>{{ s }}</th>{% endfor %}<th>Contract</th><th>Clean deploy</th><th>Production</th><th>Rollout errors</th></tr>
 {% for st in r.stages %}<tr><td>{{ "%02d"|format(st.stage) }}</td><td class="{{ st.verdict }}">{{ st.verdict }}</td>
 <td class="{{ st.functional_verdict or '' }}">{{ st.functional_verdict or "–" }}</td>
-<td class="{{ st.performance_verdict or '' }}">{{ st.performance_verdict or "–" }}</td><td><code>{{ st.commit }}</code></td>
+<td class="{{ st.performance_verdict or '' }}">{{ st.performance_verdict or "–" }}</td>
+{% if r.stretch_points is not none %}
+<td>{% if st.stretch %}{{ st.stretch.tier }} (+{{ st.stretch.points }}){% else %}–{% endif %}</td>
+{% endif %}
+<td><code>{{ st.commit }}</code></td>
 {% for s in suites %}<td>{% set v = st.suites.get(s) %}{% if v %}{{ v.passed }}/{{ v.passed + v.failed }}{% if v.critical_failed %} <span class="fail">({{ v.critical_failed }} critical)</span>{% endif %}{% else %}<span class="muted">–</span>{% endif %}</td>{% endfor %}
 <td>{{ st.contract_violations }}</td><td>{{ st.deploy.clean }}</td><td>{{ st.deploy.production }}</td>
 <td>{% if st.deploy.rollout_error_rate is defined %}{{ "%.4f"|format(st.deploy.rollout_error_rate) }}{% endif %} <span class="muted">traffic: {{ st.rollout_traffic or "–" }}{% if st.rollout_requests %}, {{ st.rollout_requests }} req{% endif %}</span></td></tr>{% endfor %}

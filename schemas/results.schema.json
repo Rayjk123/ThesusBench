@@ -8,6 +8,15 @@
   "properties": {
     "stage": { "type": "integer", "minimum": 1 },
     "pack": { "type": "string" },
+    "stretch": {
+      "type": "object", "additionalProperties": false,
+      "required": ["tier", "points", "advanced", "exceptional"],
+      "properties": {
+        "tier": {"enum": ["required", "advanced", "exceptional"]},
+        "points": {"enum": [0, 1, 2]},
+        "advanced": {"type": "boolean"}, "exceptional": {"type": "boolean"}
+      }
+    },
     "commit": { "type": "string" },
     "deploy": {
       "type": "object",
