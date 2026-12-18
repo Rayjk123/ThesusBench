@@ -142,4 +142,13 @@ def traffic_section(stage_dir: Path) -> str:
             "Other unresolved reads count as unverified and fail performance. A repair is possible "
             "if the stage budget and retry policy allow it."),
         ])
+    if spec.stretch:
+        from theseus.load.stretch import targets
+
+        lines.append("- Optional bonus after passing with full seed and load, with zero dropped "
+                     "iterations. All limits below are inclusive. Missing a bonus never costs a retry.")
+        for points, tier in enumerate(("Advanced", "Exceptional"), 1):
+            limits = targets(spec, points == 2)
+            text = ", ".join(f"{key} ≤ {_n(value)}" for key, value in limits.items())
+            lines.append(f"- {tier} (+{points} total, error rates as fractions) — {text}.")
     return "\n".join(lines) + "\n"

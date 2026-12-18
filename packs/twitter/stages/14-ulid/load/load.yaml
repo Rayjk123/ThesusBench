@@ -9,3 +9,4 @@ thresholds:
   p95_by_name: {feed: 100}
   error_rate: 0.001
 lost_writes: check
+stretch: v1

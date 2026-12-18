@@ -150,6 +150,7 @@ def _performance(load: dict[str, Any] | None) -> str:
 
 def apply_verdict(doc: dict[str, Any], errors: list[str], *, require_production: bool = False) -> None:
     """Score new evidence. Reports read archived verdicts without recomputing them."""
+    doc.pop("stretch", None)  # Regrading invalidates any prior bonus.
     functional = _functional(doc, errors, require_production)
     performance = _performance(doc.get("load"))
     doc["functional_verdict"] = functional

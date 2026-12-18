@@ -597,3 +597,23 @@ def test_broken_delivery_fixture_is_an_evaluator_error(tmp_path, monkeypatch):
     _, meta, _ = _run(tmp_path, stages=(18,), retries=2)
     assert meta["verdicts"] == {"18": "error"}
     assert meta["retries_used"] == 0
+
+
+@pytest.mark.parametrize("latency,points", [(5, 2), (12, 1), (13, 0)])
+def test_stretch_independent_of_progression(tmp_path, monkeypatch, latency, points):
+    from theseus.load.spec import find_spec
+
+    def measured(self, stack, stage_dir, out_dir):
+        checks = {"p95_ms": latency, "error_rate": 0, "chaos_error_rate": 0}
+        return LoadResult(p95_ms=latency, error_rate=0, chaos_error_rate=0, lost_writes=0,
+                          thresholds_met=True, extra={
+                              "spec": {k: getattr(find_spec(stage_dir), k)
+                                       for k in ("rate", "duration_s", "warmup_s", "mix")},
+                              "checks": [{"name": k, "value": v, "met": True} for k, v in checks.items()],
+                              "dropped_iterations": 0, "chaos_recovery": [{"recovery_s": 1}]})
+
+    monkeypatch.setattr(FakeSteps, "load", measured)
+    trial, meta, _ = _run(tmp_path, stages=(1,), retries=2)
+    assert meta["horizon"] == 1 and meta["retries_used"] == 0
+    assert json.loads((trial.dir / "results/01.json").read_text())["stretch"]["points"] == points
+    assert json.loads((trial.dir / "report.json").read_text())["stretch_points"] == points

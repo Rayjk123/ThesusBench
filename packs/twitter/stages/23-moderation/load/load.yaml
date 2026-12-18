@@ -34,3 +34,4 @@ chaos:
 thresholds_during_chaos:
   error_rate: 0.01
   recovery_s: 15s
+stretch: v1
