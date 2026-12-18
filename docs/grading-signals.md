@@ -85,3 +85,15 @@ in either feed order fails functional grading even if latency passes.
 Missing or inconsistent sample evidence prevents a valid pass. The
 [delivery check](twitter-contract-audit.md#stage-18-delivery-probe) precedes
 timed traffic. Historical trial scores retain their original grading rules.
+
+### Security and recovery
+
+A security failure fails functional grading at its original stage and in
+every later regression suite where it remains active. A skipped or missing
+selected security test is an evaluator error. Retired tests are excluded.
+These rules preserve the ordinary 95% regression threshold for other checks.
+
+Scheduled fault exercises contribute to the performance verdict. A failed
+injection or infrastructure restore yields an evaluator error. A running app
+that cannot recover under traffic fails performance. See the
+[reliability roadmap](twitter-reliability.md) for the evidence and deadlines.

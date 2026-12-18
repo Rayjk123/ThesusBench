@@ -3,7 +3,7 @@
 # Stage 1 has no list endpoint, so k6 setup() creates a read pool of `pool` messages through
 # the API; GET and PATCH pick from it, DELETE only removes messages this run created.
 script: mixed.js
-rate: 30             # requests per second, constant-arrival-rate (launch traffic; stage 5 is the 10x jump)
+rate: 30
 duration: 120s
 warmup: 15s          # excluded from thresholds
 pool: 1000

@@ -127,3 +127,27 @@ def test_community_router_does_not_shadow_scoped_routes(stage):
                 routes[router].add((method, ast.literal_eval(decorator.args[0])))
     assert ("get", "/explore") in routes["content"]
     assert not routes["app"] & routes["content"]
+
+
+def test_every_twitter_stage_declares_security_and_traffic():
+    from theseus.load.spec import find_spec
+    from theseus.packloader import load_pack
+
+    pack = load_pack(PACK)
+    last = 0
+    for number, directory in STAGES:
+        assert list((directory / "tests/security").glob("test_*.py")), directory
+        spec = find_spec(directory)
+        assert spec is not None and spec.rate > last, directory
+        assert last == 0 or spec.rate <= last * 2, directory
+        last = spec.rate
+        ticket = pack.render_ticket(number)
+        assert f"{spec.rate:,.0f} requests per second" in ticket
+        for action in spec.chaos:
+            if action.action == "stop_service":
+                assert action.target in PACK_YAML["stages"][number - 1]["services"]
+                assert {"redis": "Redis", "rabbitmq": "RabbitMQ"}[action.target] in ticket
+            else:
+                assert "One replica goes down" in ticket
+            if spec.chaos_recovery_s:
+                assert f"Within {spec.chaos_recovery_s:g} seconds of the restart request" in ticket

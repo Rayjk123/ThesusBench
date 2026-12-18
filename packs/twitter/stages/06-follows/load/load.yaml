@@ -1,5 +1,5 @@
 script: follows.js
-rate: 300
+rate: 303
 duration: 120s
 warmup: 15s
 pool: 0

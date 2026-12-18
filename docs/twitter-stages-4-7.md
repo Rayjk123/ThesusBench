@@ -1,4 +1,4 @@
-<!-- Export of the 'Twitter stages 4–7' tab of the spec doc. The doc is the source of truth. -->
+> Historical design notes. For current load targets and scoring, see the [reliability roadmap](twitter-reliability.md) and the generated tickets.
 
 # Twitter pack: stages 4–7 in detail
 

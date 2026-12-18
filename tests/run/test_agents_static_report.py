@@ -171,3 +171,18 @@ def test_report_counts_cost_and_submissions_across_repairs(tmp_path):
                   "Interrupted submissions", "abc", "def", "Functional verdict", "Performance verdict",
                   "Thresholds met", "Confirmed lost writes", "Unverified writes"):
         assert label in output
+
+
+def test_report_distinguishes_restart_from_traffic_recovery(tmp_path):
+    (tmp_path / "results").mkdir()
+    (tmp_path / "results/20.json").write_text(json.dumps({"stage": 20, "verdict": "pass"}))
+    out = tmp_path / "stages/20/load"
+    out.mkdir(parents=True)
+    event = {"target": "rabbitmq", "status": "recovered", "outage_requests": 4832,
+             "outage_s": 15, "health_recovery_s": 4.001, "recovery_s": 4.037}
+    (out / "result.json").write_text(json.dumps({"extra": {"chaos_recovery": [event]}}))
+    assert build(tmp_path)["stages"][0]["chaos_recovery"] == [event]
+    _, path = write_report(tmp_path)
+    html = path.read_text()
+    for detail in ["Fault recovery", "rabbitmq", "4832", "4.001", "4.037"]:
+        assert detail in html

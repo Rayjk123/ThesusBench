@@ -82,6 +82,8 @@
         "passed": { "type": "integer", "minimum": 0 },
         "failed": { "type": "integer", "minimum": 0 },
         "skipped": { "type": "integer", "minimum": 0 },
+        "security_skipped": { "type": "integer", "minimum": 0 },
+        "security_missing": { "type": "integer", "minimum": 0 },
         "quarantined": { "type": "integer", "minimum": 0 },
         "critical_failed": { "type": "integer", "minimum": 0 },
         "failures": {

@@ -3,7 +3,7 @@
 Keep posting and reading fast as the largest account grows past 200,000 followers.
 
 - An account with more than 1,000 followers is large. For a large account, posting must return within the load target, and every follower must see the post within five seconds. Ordinary accounts still have the same next-request freshness rules.
-- Both feed orders keep their visibility, pagination, follow, unfollow and block behavior. New followers can see a large account's older messages.
+- Both feed orders keep their visibility, pagination, follow, unfollow and block behavior. A block in either direction hides existing feed entries immediately on both replicas, including when a request continues from a cursor issued before the block. New followers can see a large account's older messages.
 - Background work must survive replica restarts. A paused or restarted process cannot lose a visible post or create duplicate feed entries.
 - The load test measures celebrity writes at 200 ms p95 and feed reads at 50 ms p95. The seed includes one account followed by 200,001 other accounts, while retaining the previous graph.
 - Before timed traffic, the evaluator checks a sample of five existing followers of the seeded celebrity. For each follower it creates a new post and checks its ID in both feed orders. Both must show the post within five seconds of acknowledgment. A missed deadline fails the functional checks even when latency targets pass.

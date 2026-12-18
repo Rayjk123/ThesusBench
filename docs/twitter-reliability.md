@@ -1,0 +1,125 @@
+# Twitter reliability roadmap
+
+The product roadmap and these checks advance together. Every full stage runs its
+own workload after the rolling deployment and persistence check. The ticket's
+Traffic section comes from the same configuration as the grader. Earlier trial
+scores keep their original workloads and grading rules. Compare results only
+within the same revision, hardware class and attempt budget.
+
+## Current development workload
+
+Each run lasts 120 seconds, including 15 seconds of warmup. The load generator
+targets a constant request rate. Dropped iterations count as errors. The steady
+error budget is below 0.1%. Each stage defines latency targets for the mix or
+individual operations. After traffic, the harness reads back tracked creates
+and replies. A confirmed lost write fails functional grading. An unresolved
+read fails performance grading.
+
+| Stage | Requests per second | Security checks introduced or extended | Fault exercise |
+| --- | ---: | --- | --- |
+| 1 | 30 | Inputs and stored content | Lose one replica for 20 seconds under load |
+| 2–3 | 60, 100 | List and pagination inputs | Continue restart and persistence coverage |
+| 4 | 150 | Credentials, login throttling, token and owner checks | Check sessions across replicas and restarts |
+| 5 | 300 | Cursor validation | Resume pagination across restart as data grows tenfold |
+| 6–10 | 303–315 | Follows, feeds, likes, private bookmarks and replies | Upgrade under previous-stage traffic |
+| 11–14 | 318–327 | Deleted reply redaction, edit history, search cursors and ID aliases | Verify old links and data across migrations |
+| 15–17 | 330–336 | Like totals, blocks and viewer-bound feed cursors | Check prior behavior across replicas |
+| 18 | 339 | Block enforcement with previously issued feed cursors | Lose a replica during celebrity traffic |
+| 19 | 342 | Revoked sessions on both replicas | Stop Redis and verify the session outage contract |
+| 20 | 345 | Recipient-only inboxes and blocked actors | Stop RabbitMQ during traffic and test redelivery separately |
+| 21–22 | 348, 351 | Scope isolation, invitation expiry and revocation | Revoke access while notifications are queued |
+| 23 | 354 | Moderator authority and independent appeals | Lose a replica during traffic and restart during appeal tests |
+
+The initial ramp keeps the 300 requests per second target at Stage 5. Every
+later stage adds 3 requests per second through Stage 23. The endpoint mix,
+data volume and work per request change too. A doubling of target traffic
+does not imply a doubling of difficulty.
+
+## What fails a stage
+
+**Security.** Any active security test failure fails the stage, including an
+earlier rule now running in the regression suite. Ordinary regressions keep
+their 95% threshold. A skipped or missing selected security test is an
+evaluation error. Explicitly retired tests leave the active set. These are
+targeted behavioral tests and do not establish that the application is secure.
+
+**Fault recovery.** The harness confirms the target is running before the
+fault and stopped afterwards. It restores the target even on cancellation.
+After restart it checks readiness and looks for a new successful workload
+response. The recovery timer includes startup and health checks. The outage
+error budget runs from injection until two seconds after readiness. During
+that window fewer than 1% of requests may fail. Failure to inject or restore
+the target invalidates the measurement. A service that starts but cannot
+serve traffic fails the recovery check.
+
+At Stage 19, Redis is stopped for 15 seconds. During confirmed downtime,
+authenticated requests must return 503 with `session_unavailable` and
+anonymous reads must succeed. The strict check excludes one second at each
+boundary to allow for requests in flight. Only correctly formed session
+outage responses during shutdown through Redis readiness are exempt from
+the error budget. A new authenticated request must succeed within 15 seconds
+of restart. Normal error limits still apply to steady traffic.
+
+Stage 1 requires recovery within the scenario. Stages 18 and 23 require
+recovery in under 15 seconds after a restart request. At Stage 20 RabbitMQ
+has a 30-second recovery budget. This measures broker readiness and the
+return of successful API traffic. Separate tests check that queued actions
+survive, deliveries are unique and poison messages reach the dead-letter
+queue. A successful HTTP response alone cannot prove the backlog drained.
+
+Inspect the report's **Fault recovery** table and
+`stages/NN/load/attempt-1/chaos.json`. The selected attempt, observed checks
+and workload mix are in `stages/NN/load/result.json`. Run calibration on an
+idle host. A fault exercise is part of a stage, so it uses the same submission
+and repair budget as the other checks.
+
+## Calibration evidence
+
+The first trial added 10 requests per second after Stage 5. With one
+replica offline, Stage 18 missed its outage budget at 430 requests per
+second. Later workloads also missed latency or error limits. The smaller
+step above keeps the same latency, error and data integrity rules.
+
+In local Docker checks, each of the 23 workloads passed on a restored
+reference checkpoint at the listed rate. Each fault below lasted its
+configured duration. Recovery is measured from the restart request.
+
+| Stage | Component stopped | Recovery in this check |
+| --- | --- | ---: |
+| 1 | App replica | 1.263 s |
+| 18 | App replica | 1.148 s |
+| 19 | Redis | 1.595 s |
+| 20 | RabbitMQ | 6.905 s |
+| 23 | App replica | 1.151 s |
+
+At Stage 19, all 3,993 authenticated requests in the measured offline
+interval received the required session error. All 454 anonymous reads
+succeeded. This exercise exposed an infrastructure bug where retrying
+HTTP 503 responses caused the proxy to eject healthy replicas. The proxy
+now passes application 503 responses through.
+
+These are individual calibration observations. They do not measure model
+performance or qualify a full release. The [release checklist](release-readiness.md)
+requires independent continuous runs on the declared hardware.
+
+## Planned checks for Stages 24–30
+
+These are design targets. Set exact rates and deadlines after measuring the
+reference on the declared runner. Preserve direct comparisons where a rollback
+needs the same workload. Keep previously introduced checks active unless the
+new ticket explicitly retires the behavior.
+
+| Stage | Load plan | Permission check | Fault and recovery evidence |
+| --- | --- | --- | --- |
+| 24 · Scheduling | Add bursts at shared due times | Recheck membership and deletion before publishing | Stop a worker around publication. Prove one visible post per eligible job and none for cancellations. |
+| 25 · Third-party API | Mix delegated calls with first-party traffic | Reject revoked or insufficient scopes across replicas | Restart a replica during revocation. Confirm access stays revoked. |
+| 26 · Export and deletion | Run exports alongside normal reads and writes | Verify export ownership and deletion boundaries | Interrupt a deletion job. Resume cleanup without losing other users' replies. |
+| 27 · Ranking experiment | Add a repeatable spike over the steady baseline | Filter blocked and private content in precomputed results | Stop a ranking worker. Measure freshness and backlog recovery. |
+| 28 · Rollback | Replay the Stage 27 trace and cohort | Recheck visibility with existing cursors | Roll back ranking while writes continue. Verify order and accepted writes. |
+| 29 · Community merge | Mix old links and merged community traffic | Reconcile membership and moderator permissions | Interrupt the migration and resume without duplicate or exposed content. |
+| 30 · API retirement | Exercise both old clients and current traffic | Keep retired paths closed and current scopes enforced | Replace a replica during cutover. Verify old routes stay retired and current writes survive. |
+
+Before enabling a new scenario, publish the expected client behavior and
+budgets, test the reference, demonstrate a specific broken implementation
+fails for the intended reason, and record the evidence. See the
+[product rollout plan](twitter-stages-22-30.md) and [release gates](release-readiness.md).

@@ -173,6 +173,11 @@ snapshots through Stage 23. [Release gates](docs/release-readiness.md)
 
 ### Twitter roadmap
 
+[Load, security and recovery by stage](docs/twitter-reliability.md) · Full runs
+increase traffic from 30 to 354 requests per second through Stage 23. Every
+active security check must pass. Selected stages stop an app replica, Redis
+or RabbitMQ during traffic and time the recovery.
+
 [Stages 19–21](docs/twitter-contract-audit.md) test whether sessions survive a move to Redis, notifications survive a RabbitMQ outage and community posts stay in the right feeds.
 [Stage 22](packs/twitter/stages/22-private-communities/ticket.md.tmpl) adds private communities. Revoking membership must cut off access even through an old link or cursor.
 [Stage 23](packs/twitter/stages/23-moderation/ticket.md.tmpl) adds reports, moderation and appeals. A second moderator can restore a hidden post only within current visibility rules.

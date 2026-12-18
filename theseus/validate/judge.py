@@ -75,7 +75,7 @@ def load_evidence_problems(result: dict[str, Any], spec: LoadSpec) -> list[str]:
     extra = result.get("extra") or {}
     checks = {c["name"]: c for c in extra.get("checks") or []}
     expected = {"p95_ms": spec.p95_ms, "error_rate": spec.error_rate,
-                "chaos_error_rate": spec.chaos_error_rate,
+                "chaos_error_rate": spec.chaos_error_rate, "chaos_recovery_s": spec.chaos_recovery_s,
                 **{f"p95_ms[{name}]": limit for name, limit in spec.p95_by_name.items()}}
     problems = []
     for name, limit in expected.items():
@@ -84,13 +84,26 @@ def load_evidence_problems(result: dict[str, Any], spec: LoadSpec) -> list[str]:
         check = checks.get(name, {})
         if check.get("limit") != limit or not _measured(check.get("value")):
             problems.append(f"load {name}: missing measurement at configured limit {limit}")
-    events = sorted(extra.get("chaos_events") or [], key=lambda e: e["at_s"])
+    events = extra.get("chaos_events") or []
+    recoveries = extra.get("chaos_recovery") or []
     for index, action in enumerate(spec.chaos):
         ev = events[index] if index < len(events) else {}
-        if (ev.get("action") != action.action or ev.get("target") != action.target
-                or ev.get("at_s") != action.at_s or ev.get("skipped") or ev.get("kill_error")
-                or ev.get("restore_error") or not all(_measured(ev.get(k))
-                                                     for k in ("kill_s", "kill_done_s", "start_s", "healthy_s"))):
+        recovery = recoveries[index] if index < len(recoveries) else {}
+        if action.redis_fail_closed:
+            policy = recovery.get("redis_outage") or {}
+            for key, confirmed in [("authenticated_requests", "session_unavailable"),
+                                   ("anonymous_requests", "anonymous_successes")]:
+                if not (_measured(policy.get(key)) and policy[key] > 0 and policy.get(confirmed) == policy[key]):
+                    problems.append(f"Redis outage: expected matching nonzero {key} and {confirmed}")
+        identity = {"action": action.action, "target": action.target, "at_s": action.at_s}
+        timeline = [ev.get(key) for key in ("kill_s", "kill_done_s", "start_s", "healthy_s")]
+        timeline.extend([recovery.get("request_start_s"), recovery.get("request_complete_s")])
+        if (any(row.get(key) != value for row in (ev, recovery) for key, value in identity.items())
+                or any(ev.get(key) for key in ("skipped", "interrupted", "kill_error", "restore_error", "health_error"))
+                or not all(map(_measured, timeline)) or timeline != sorted(timeline)
+                or timeline[-1] > spec.duration_s or timeline[2] - timeline[1] + 0.002 < action.restore_after_s
+                or recovery.get("status") != "recovered" or not _measured(recovery.get("recovery_s"))
+                or abs(timeline[-1] - timeline[2] - recovery["recovery_s"]) > 0.002):
             problems.append(f"chaos {action.action} {action.target} at {action.at_s:g}s: "
                             "kill and recovery were not both observed")
     return problems

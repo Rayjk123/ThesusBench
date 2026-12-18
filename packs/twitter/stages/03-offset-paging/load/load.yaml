@@ -1,7 +1,7 @@
 # Stage 3 load (Twitter tab, stage 3 "Load"): same mix as stage 2, but list requests are
 # spread evenly over offsets 0-10,000. The p95 threshold applies to the list requests.
 script: paging.js
-rate: 30             # launch traffic; stage 5 is the 10x jump
+rate: 100
 duration: 120s
 warmup: 15s
 pool: 500

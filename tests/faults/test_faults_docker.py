@@ -177,11 +177,15 @@ def _in_stage_2_with_two_stacks(run: Path, rid: str) -> bool:
 
 
 @pytest.mark.parametrize("sig", [signal.SIGKILL, signal.SIGTERM], ids=["sigkill", "sigterm"])
-def test_killed_mid_stage_then_resume(rid, sig):
+def test_killed_mid_stage_then_resume(rid, sig, record_verdicts):
     run = runs_dir() / rid
     proc = _start_run(rid)
     try:
-        _wait_for(lambda: _in_stage_2_with_two_stacks(run, rid), 900, proc)
+        try:
+            _wait_for(lambda: _in_stage_2_with_two_stacks(run, rid), 900, proc)
+        except AssertionError:
+            record_verdicts(run)
+            raise
         os.killpg(proc.pid, sig)
         proc.wait(timeout=300)
     finally:
@@ -199,6 +203,8 @@ def test_killed_mid_stage_then_resume(rid, sig):
     assert (run / "checkpoints" / "01" / "checkpoint.json").exists()
 
     p = _theseus("run", "twitter", "--resume", "--run-id", rid)
+    if p.returncode:
+        record_verdicts(run)
     assert p.returncode == 0, p.stderr[-3000:]
     assert "continuing with [2]" in p.stderr and "production restored from checkpoint 01" in p.stderr
     meta = _json(run / "run.json")

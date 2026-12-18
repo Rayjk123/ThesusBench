@@ -418,7 +418,7 @@ Each stage writes results/NN.json:
 }
 ```
 Proposed pass rule (this settles the main spec's open question about hard failures for now):
-The functional checks pass if both deploys are healthy, no critical test fails in any suite, at least 90% of feature tests pass, at least 95% of regression tests pass, retirement and persistence are 100%, and there are no lost writes.
+The functional checks pass if both deploys are healthy, no critical test or active security test fails in any suite, at least 90% of feature tests pass, at least 95% of regression tests pass, retirement and persistence are 100%, and there are no lost writes.
 
 A full stage pass also requires passing load thresholds and no unresolved readbacks. The contract_violations counter remains descriptive. A test that fails with a contract violation still counts as failed in its suite.
 
@@ -907,7 +907,7 @@ Rough total: about 8–10 person-weeks. The critical path is E1 → E3 → G3 �
 ## Decisions to confirm
 Harness language: Python. pytest and httpx are the most familiar to pack authors. TypeScript with Vitest is the main alternative.
 
-Pass rule as proposed above: critical tests gate, 90% feature, 95% regression, 100% persistence and retirement.
+Pass rule as proposed above: critical and security tests gate, 90% feature, 95% regression, 100% persistence and retirement.
 
 Three stacks: production, working and clean. Production carries data for the whole run and only the orchestrator deploys to it, with a rolling deploy. The agent works in its own stack, and correctness suites run on a short-lived empty one. At most two run at once, about 3–4 GB.
 

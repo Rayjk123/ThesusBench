@@ -317,17 +317,24 @@ logs and the k6 summary go under `out_dir` (`runs/<run>/stages/NN/load`):
   (which requests the p95 is taken over; the list for stages 2 and 3) and a top-level
   `thresholds_during_chaos`.
 - `LoadResult.p95_ms` is the steady-window p95 over the `p95_of` requests.
-- The chaos window runs from the kill until the replica is healthy again, plus 2 s.
+- The chaos window runs from the injection request until health returns, plus 2 s.
+  Use `kill_replica` for an app or `stop_service` for Redis or RabbitMQ.
+  The harness holds the outage from confirmed stop for `restore_after`.
+  Optional `thresholds_during_chaos.recovery_s` limits the time from restart
+  request to a successful workload response initiated after health returned.
+  With `redis_fail_closed: true` the Redis exercise checks session denials
+  and anonymous availability separately and requires an authenticated recovery.
 - Iterations k6 drops because the app is too slow count as errors in their window.
 - Load and background traffic only read, edit or delete ids they created in the same
   run. Production holds ledger records that must never be touched.
 - **The agent is told the numbers.** `Pack.render_ticket(n)` appends a `## Traffic` section
   generated from the stage's `load.yaml` and its (possibly inherited) `seed/spec.yaml`
   (`theseus/packloader/traffic.py`): data size, rate, mix, the p95 target and which requests
-  it covers, error budgets, the replica kill, and a "growing fast" note when rate or data is
+  it covers, error budgets, the scheduled fault and recovery limit, and a "growing fast" note when rate or data is
   at least 3x the previous stage's. Pack tickets never restate these numbers by hand.
-- **Load ramps over the pack.** Twitter stages 1-4 run at launch size (10,000 messages,
-  30 requests per second); stage 5 is a 10x jump. Load-caught mutants belong to the first
+- **Load ramps over the pack.** Twitter stages 1–4 run at 30, 60, 100 and 150 requests per second.
+  Stage 5 runs at 300 with ten times the launch data. The [ramp](docs/twitter-reliability.md)
+  adds 3 requests per second at each later stage through Stage 23. Load-caught mutants belong to the first
   stage whose load would catch them.
 - **Cursor walks (revision 6).** Ops `walk` and `user_list` may appear in `mix`; the shared
   library doesn't implement them, the stage's script does (in `custom`). `walk: {max_pages, limit}`

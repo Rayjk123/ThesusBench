@@ -298,11 +298,20 @@ def endpoints(stack: str) -> dict:
     return json.loads((stack_dir(stack) / "endpoints.json").read_text())
 
 
+def _require_running(stack: str, service: str, expected: bool) -> None:
+    name = d.container_name(stack, service)
+    info = d.inspect(name)
+    if info is None or info.get("State", {}).get("Running") is not expected:
+        raise RuntimeError(f"{name}: could not confirm running={expected}")
+
+
 def kill_replica(stack: str, replica: str) -> None:
     spec = load_spec(stack)
     if replica not in spec.replica_names():
         raise ValueError(f"unknown replica {replica!r}")
+    _require_running(stack, replica, True)
     d.run(["kill", "-s", "KILL", d.container_name(stack, replica)], timeout=60)
+    _require_running(stack, replica, False)
     log_event(stack, "kill_replica", replica=replica)
 
 
@@ -359,7 +368,9 @@ def stop_service(stack: str, service: str) -> None:
     with lock(stack):
         if service not in load_spec(stack).extras:
             raise ValueError(f"unknown optional service {service!r}")
+        _require_running(stack, service, True)
         dc(stack, ["stop", "-t", "30", service], timeout=120)
+        _require_running(stack, service, False)
 
 
 def start_service(stack: str, service: str, timeout_s: float = 180) -> None:

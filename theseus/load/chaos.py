@@ -5,26 +5,27 @@ import threading
 import time
 from typing import Callable
 
-from theseus.load.spec import ChaosAction
+from theseus.load.spec import CHAOS_SERVICES, ChaosAction
 
 
 class EnvOps:
     """The env calls the scheduler uses. Defaults to theseus.env.api; tests pass fakes."""
 
-    def __init__(self, kill=None, start=None, wait_healthy=None):
-        if kill is None or start is None or wait_healthy is None:
-            from theseus.env import api as env
-            kill = kill or env.kill_replica
-            start = start or env.start_replica
-            wait_healthy = wait_healthy or env.wait_healthy
-        self.kill, self.start, self.wait_healthy = kill, start, wait_healthy
+    def __init__(self, kill=None, start=None, wait_healthy=None, *, stop_service=None, start_service=None):
+        from theseus.env import api as env
+
+        self.kill = kill or env.kill_replica
+        self.start = start or env.start_replica
+        self.wait_healthy = wait_healthy or env.wait_healthy
+        self.stop_service = stop_service or env.stop_service
+        self.start_service = start_service or env.start_service
 
 
 class ChaosScheduler(threading.Thread):
     """Waits for `started`, then for each action: kill at `at`, start after `restore_after`,
     wait until healthy. Offsets in `events` are seconds since `started_mono()`.
 
-    `cancel()` skips actions not yet fired; a replica already killed is always restarted."""
+    `cancel()` skips pending actions and restores any target whose injection already began."""
 
     def __init__(self, stack: str, actions: list[ChaosAction], started: threading.Event,
                  started_mono: Callable[[], float | None], ops: EnvOps | None = None,
@@ -45,17 +46,20 @@ class ChaosScheduler(threading.Thread):
 
     def _sleep_until(self, base: float, offset: float) -> bool:
         """Sleep until base+offset. False if cancelled first."""
-        while True:
+        while not self._cancel.is_set():
             left = base + offset - self.clock()
             if left <= 0:
                 return True
             if self._cancel.wait(min(left, 0.05)):
                 return False
+        return False
 
     def run(self):
-        if not self.started.wait(self.start_timeout_s):
-            self.error = "k6 never started"
-            return
+        deadline = self.clock() + self.start_timeout_s
+        while not self.started.wait(0.05):
+            if self._cancel.is_set() or self.clock() >= deadline:
+                self.error = "k6 never started"
+                return
         base = self._started_mono()
         if base is None:
             base = self.clock()
@@ -65,20 +69,39 @@ class ChaosScheduler(threading.Thread):
                 ev["skipped"] = True
                 self.events.append(ev)
                 continue
+            service_fault = a.action == "stop_service" and a.target in CHAOS_SERVICES
+            if a.action != "kill_replica" and not service_fault:
+                ev["kill_error"] = f"unsupported chaos action {a.action!r} for {a.target!r}"
+                self.events.append(ev)
+                continue
             ev["kill_s"] = round(self.clock() - base, 3)
             ev["kill_wall"] = self.wall()
             try:
-                self.ops.kill(self.stack, a.target)
+                inject = self.ops.stop_service if service_fault else self.ops.kill
+                inject(self.stack, a.target)
             except Exception as e:  # noqa: BLE001 - record and still try to restore
                 ev["kill_error"] = str(e)[:500]
-            ev["kill_done_s"] = round(self.clock() - base, 3)
-            self._sleep_until(base, a.at_s + a.restore_after_s)   # restore even if cancelled
+            stopped = self.clock()
+            ev["kill_done_s"] = round(stopped - base, 3)
+            if "kill_error" not in ev:
+                ev["interrupted"] = not self._sleep_until(stopped, a.restore_after_s)
             ev["start_s"] = round(self.clock() - base, 3)
             try:
-                self.ops.start(self.stack, a.target)
-                self.ops.wait_healthy(self.stack, self.healthy_timeout_s)
-                ev["healthy_s"] = round(self.clock() - base, 3)
+                if service_fault:
+                    self.ops.start_service(self.stack, a.target, self.healthy_timeout_s)
+                    ev["service_healthy_s"] = round(self.clock() - base, 3)
+                else:
+                    self.ops.start(self.stack, a.target)
             except Exception as e:  # noqa: BLE001
                 ev["restore_error"] = str(e)[:500]
                 self.error = f"restore of {a.target} failed: {e}"[:500]
+            else:
+                try:
+                    self.ops.wait_healthy(self.stack, self.healthy_timeout_s)
+                    ev["healthy_s"] = round(self.clock() - base, 3)
+                except Exception as e:  # noqa: BLE001
+                    ev["health_error"] = str(e)[:500]
+                    self.error = f"stack health after restoring {a.target} failed: {e}"[:500]
             self.events.append(ev)
+            if self.error is not None:
+                return

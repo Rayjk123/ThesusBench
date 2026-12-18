@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+from math import isfinite
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -16,7 +17,9 @@ OPS = ("get", "post", "patch", "delete", "list", "login", "walk", "user_list",
        "like", "unlike", "like_count", "bookmark", "unbookmark", "bookmarks", "reply", "thread", "search", "chronological", "block", "unblock", "celebrity_post",
        "notifications", "community_post", "community_reply", "community_explore", "community_feed",
        "community_notifications", "private_member", "private_outsider", "hidden_message", "report_review")
-ACTIONS = ("kill_replica",)
+ACTIONS = ("kill_replica", "stop_service")
+CHAOS_SERVICES = ("redis", "rabbitmq")
+REDIS_OUTAGE_GRACE_S = 1.0
 
 
 class LoadSpecError(ValueError):
@@ -39,6 +42,7 @@ class ChaosAction:
     action: str
     target: str
     restore_after_s: float
+    redis_fail_closed: bool = False
 
 
 @dataclass
@@ -60,6 +64,7 @@ class LoadSpec:
     chaos: list[ChaosAction] = field(default_factory=list)
     chaos_error_rate: float | None = None
     lost_writes: bool = True
+    chaos_recovery_s: float | None = None
 
     @property
     def script_path(self) -> Path:
@@ -89,9 +94,25 @@ def load_spec(path: Path) -> LoadSpec:
                 continue
         if item.get("action") not in ACTIONS:
             raise LoadSpecError(f"{path}: unknown chaos action {item.get('action')!r}")
-        actions.append(ChaosAction(at_s=parse_duration(item["at"]), action=item["action"],
-                                   target=str(item["target"]),
-                                   restore_after_s=parse_duration(item.get("restore_after", "20s"))))
+        action = ChaosAction(at_s=parse_duration(item["at"]), action=item["action"],
+                             target=str(item["target"]),
+                             restore_after_s=parse_duration(item.get("restore_after", "20s")),
+                             redis_fail_closed=item.get("redis_fail_closed", False))
+        if action.action == "stop_service" and action.target not in CHAOS_SERVICES:
+            raise LoadSpecError(f"{path}: unsupported chaos service {action.target!r}")
+        if not all(isfinite(v) and v >= 0 for v in (action.at_s, action.restore_after_s)):
+            raise LoadSpecError(f"{path}: chaos offsets must be nonnegative and finite")
+        if not isinstance(action.redis_fail_closed, bool):
+            raise LoadSpecError(f"{path}: redis_fail_closed must be a boolean")
+        if action.redis_fail_closed and (action.action != "stop_service" or action.target != "redis"
+                                         or action.restore_after_s <= REDIS_OUTAGE_GRACE_S * 2):
+            raise LoadSpecError(f"{path}: redis_fail_closed needs stop_service on redis for more than 2s")
+        actions.append(action)
+    recovery = (during or {}).get("recovery_s")
+    if recovery is not None:
+        recovery = parse_duration(recovery)
+        if not actions or not isfinite(recovery) or recovery < 0:
+            raise LoadSpecError(f"{path}: recovery_s needs a chaos action and a nonnegative, finite limit")
     spec = LoadSpec(
         dir=path.parent, script=str(raw["script"]), rate=float(raw["rate"]),
         duration_s=parse_duration(raw["duration"]), warmup_s=parse_duration(raw.get("warmup", 0)),
@@ -104,6 +125,7 @@ def load_spec(path: Path) -> LoadSpec:
         chaos=sorted(actions, key=lambda a: a.at_s),
         chaos_error_rate=(during or {}).get("error_rate"),
         lost_writes=str(raw.get("lost_writes", "check")) == "check",
+        chaos_recovery_s=recovery,
     )
     if "login" in mix and spec.tokens < 1:
         raise LoadSpecError(f"{path}: the login op needs tokens >= 1 (users to log in as)")

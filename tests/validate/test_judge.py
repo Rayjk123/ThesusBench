@@ -93,8 +93,16 @@ def test_configured_chaos_needs_threshold_measurement_and_successful_recovery():
     assert len(problems) == 2 and "chaos_error_rate" in problems[0]
     result["extra"]["checks"].append({"name": "chaos_error_rate", "limit": spec.chaos_error_rate, "value": 0.0})
     event = {"action": "kill_replica", "target": "app-1", "at_s": 60,
-             "kill_s": 60, "kill_done_s": 61, "start_s": 80, "healthy_s": 81}
+             "kill_s": 60, "kill_done_s": 60, "start_s": 80, "healthy_s": 81}
     result["extra"]["chaos_events"] = [event]
+    assert judge.load_evidence_problems(result, spec)
+    recovery = {"action": "kill_replica", "target": "app-1", "at_s": 60, "status": "recovered",
+                "request_start_s": 81.1, "request_complete_s": 81.2, "recovery_s": 1.2}
+    result["extra"]["chaos_recovery"] = [recovery]
+    assert judge.load_evidence_problems(result, spec) == []
+    recovery["request_start_s"] = 80.5
+    assert judge.load_evidence_problems(result, spec)
+    recovery["request_start_s"] = 81.1
     assert judge.load_evidence_problems(result, spec) == []
     event["kill_error"] = "Docker kill failed"
     assert any("kill and recovery" in problem for problem in judge.load_evidence_problems(result, spec))
@@ -132,3 +140,15 @@ def test_validation_rejects_elsewhere_only_mutant_and_empty_repeats():
               ]}, 2)}
     summarize(report)
     assert not report["ok"] and len(report["failures"]) == 2
+
+
+def test_redis_recovery_requires_both_types_of_evidence():
+    spec = find_spec(load_pack(PACK).stage(19).dir)
+    event = {"action": "stop_service", "target": "redis", "at_s": 50, "kill_s": 50,
+             "kill_done_s": 51, "start_s": 66, "healthy_s": 67}
+    recovery = dict(event, status="recovered", request_start_s=67.1, request_complete_s=67.2, recovery_s=1.2)
+    result = {"extra": {"chaos_events": [event], "chaos_recovery": [recovery]}}
+    assert len([p for p in judge.load_evidence_problems(result, spec) if "Redis outage" in p]) == 2
+    recovery["redis_outage"] = {"authenticated_requests": 10, "session_unavailable": 10,
+                                "anonymous_requests": 3, "anonymous_successes": 3}
+    assert not any("Redis outage" in p for p in judge.load_evidence_problems(result, spec))

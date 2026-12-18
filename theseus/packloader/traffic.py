@@ -116,11 +116,22 @@ def traffic_section(stage_dir: Path) -> str:
     if spec.error_rate is not None:
         lines.append(f"- Fewer than {_pct(spec.error_rate)} of requests may fail.")
     for a in spec.chaos:
-        if a.action == "kill_replica":
-            during = (f", and fewer than {_pct(spec.chaos_error_rate)} of requests may fail meanwhile"
-                      if spec.chaos_error_rate is not None else "")
-            lines.append(f"- One replica goes down for {_n(a.restore_after_s)} seconds partway "
-                         f"through{during}.")
+        target = "One replica" if a.action == "kill_replica" else {"redis": "Redis", "rabbitmq": "RabbitMQ"}[a.target]
+        during = (f", and fewer than {_pct(spec.chaos_error_rate)} of requests may fail meanwhile"
+                  if spec.chaos_error_rate is not None else "")
+        lines.append(f"- {target} goes down for {_n(a.restore_after_s)} seconds partway through{during}.")
+        if a.redis_fail_closed:
+            lines.append("- While Redis is down, signed-in workload requests must return 503 with "
+                         "session_unavailable and anonymous reads must succeed. The harness checks both "
+                         "after a one-second margin at each edge of confirmed downtime. Only those expected "
+                         "session errors are exempt during Redis shutdown and restart. Recovery requires a "
+                         "successful signed-in request.")
+    if spec.chaos:
+        lines.append("- The outage window includes restart, health checks and two more seconds. "
+                     "Normal latency and error limits apply outside that window after warmup.")
+    if spec.chaos_recovery_s is not None:
+        lines.append(f"- Within {_n(spec.chaos_recovery_s)} seconds of the restart request, the target and "
+                     "stack must be healthy and a new workload request must complete successfully.")
     if spec.lost_writes:
         lines.extend([
             "- Every write you acknowledge must still be there afterwards.",

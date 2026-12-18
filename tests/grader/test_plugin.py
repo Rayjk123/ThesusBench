@@ -159,6 +159,38 @@ def test_stage2_regression_and_no_retirement_yet(pytester, mini):
     assert "01.retirement.r" not in s["regression"]
 
 
+def test_skipped_security_regression_errors_and_retired_security_is_excluded(pytester, mini):
+    (mini / "stages/01-a/tests/security/test_s.py").write_text(
+        "import pytest\n@pytest.mark.skip\ndef test_sec(): pass\n")
+    (mini / "stages/02-b/tests/feature/test_b.py").write_text(
+        "import pytest\n@pytest.mark.suite('security')\n@pytest.mark.serial\n"
+        "@pytest.mark.xfail(reason='known issue')\ndef test_marked_sec(): assert False\n")
+    (mini / "stages/03-c/retires.yaml").write_text("retires: ['01.security.sec']\nreason: replaced\n")
+    out = mini / "results"
+    pytester.runpytest("--import-mode=importlib", str(mini), "--theseus-pack", str(mini),
+                       "--theseus-stage", "3", "--theseus-results", str(out))
+    doc = json.loads((out / "03.json").read_text())
+    sidecar = json.loads((out / "03.tests.json").read_text())
+    assert doc["verdict"] == "error"
+    assert doc["suites"]["regression"]["security_skipped"] == 1
+    assert sidecar["errors"] == ["security test 02.security.marked_sec: skipped result"]
+    tests = {t["id"]: t for t in sidecar["tests"]}
+    assert "01.security.sec" not in tests
+    assert tests["02.security.marked_sec"]["outcome"] == "skipped"
+
+
+def test_selected_security_test_that_never_runs_is_evaluator_error(pytester, mini):
+    out = mini / "results"
+    pytester.runpytest(str(mini), "--theseus-pack", str(mini), "--theseus-stage", "1",
+                       "--theseus-suite", "security", "--setup-only", "--theseus-results", str(out))
+    doc = json.loads((out / "01.json").read_text())
+    assert doc["verdict"] == "error"
+    assert doc["suites"]["security"]["security_missing"] == 1
+    assert res.build(stage=1, tests=[], suites_run=["persistence"], existing=doc)["verdict"] == "error"
+    sidecar = json.loads((out / "01.tests.json").read_text())
+    assert sidecar["errors"] == ["security test 01.security.sec: missing result"]
+
+
 @pytest.mark.parametrize("suites,ids", [
     (["feature"], ["03.feature.three"]),
     (["retirement", "feature"], ["03.feature.three", "03.retirement.old_gone"]),

@@ -1,5 +1,5 @@
 script: threads.js
-rate: 300
+rate: 324
 duration: 120s
 warmup: 15s
 pool: 0

@@ -136,3 +136,36 @@ def test_live_optional_services_and_snapshots(hello_images):
     finally:
         api.down(name)
         shutil.rmtree(stack.stack_dir(name), ignore_errors=True)
+
+
+@pytest.mark.parametrize("service", ["app-1", "rabbitmq"])
+@pytest.mark.parametrize("states", [(None,), (False,), (True, None), (True, True), (True, False)])
+def test_outage_requires_running_then_stopped(monkeypatch, tmp_path, service, states):
+    monkeypatch.setenv("THESEUS_RUNS_DIR", str(tmp_path))
+    name = "test-fault-state"
+    stack.save_spec(compose.StackSpec(name, "sample:v1", extras=["rabbitmq"]))
+    observed = iter(states)
+    commands = []
+
+    def inspect(container):
+        assert container == dockercli.container_name(name, service)
+        state = next(observed)
+        return None if state is None else {"State": {"Running": state}}
+
+    monkeypatch.setattr(dockercli, "inspect", inspect)
+    monkeypatch.setattr(dockercli, "run", lambda *args, **kw: commands.append(args))
+    monkeypatch.setattr(stack, "dc", lambda *args, **kw: commands.append(args))
+    stop = api.kill_replica if service == "app-1" else api.stop_service
+    if states == (True, False):
+        stop(name, service)
+    else:
+        with pytest.raises(RuntimeError, match="could not confirm running"):
+            stop(name, service)
+    assert len(commands) == int(states[0] is True)
+
+
+def test_application_503_does_not_eject_replicas_during_redis_outage():
+    conf = compose.lb_conf(compose.StackSpec("test-session-outage", "sample:v1", extras=["redis"]))
+    directive = next(line for line in conf.splitlines() if "proxy_next_upstream " in line)
+    assert "http_503" not in directive
+    assert "error timeout" in directive

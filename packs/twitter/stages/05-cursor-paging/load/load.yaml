@@ -1,5 +1,5 @@
-# Stage 5 load (Twitter stages 4-7 tab, stage 5 "Load"): the first growth jump, 10x stage 4's
-# traffic and data: 300 requests per second for 2 minutes over 100,000 messages. "Load more"
+# Stage 5 load (Twitter stages 4-7 tab, stage 5 "Load"): the first data jump, twice stage 4's
+# traffic and 10x the data: 300 requests per second for 2 minutes over 100,000 messages. "Load more"
 # walks reach page 200 (walk: setup() walks 200 pages of 20 once and starts walks at random
 # depths from those cursors), and per-user lists hit users with thousands of messages and
 # users with a handful. Deep walk requests (pages 100+) and per-user lists

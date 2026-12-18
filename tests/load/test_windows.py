@@ -8,7 +8,7 @@ import pytest
 
 from theseus.load import windows as W
 from theseus.load.runner import analyse, choose, run
-from theseus.load.spec import LoadSpec, LoadSpecError, find_spec, load_spec, parse_duration
+from theseus.load.spec import ChaosAction, LoadSpec, LoadSpecError, find_spec, load_spec, parse_duration
 
 ROOT = Path(__file__).resolve().parents[2]
 STAGES = ROOT / "packs" / "twitter" / "stages"
@@ -121,16 +121,16 @@ def test_lost_write_check_counts_404_and_unverified():
     assert res["sample_missing"] == [2]
 
 
-def test_pack_specs_match_twitter_tab():
+def test_early_twitter_stage_load_specs():
     s1 = find_spec(STAGES / "01-crud")
     assert (s1.rate, s1.duration_s, s1.warmup_s) == (30, 120, 15)
     assert s1.mix == {"get": 70, "post": 20, "patch": 5, "delete": 5}
     assert (s1.p95_ms, s1.error_rate, s1.chaos_error_rate) == (100, 0.001, 0.01)
     assert [(c.at_s, c.target, c.restore_after_s) for c in s1.chaos] == [(60, "app-1", 20)]
     s2 = find_spec(STAGES / "02-list")
-    assert (s2.rate, s2.p95_ms, s2.p95_of, s2.mix) == (30, 50, ["list"], {"list": 60, "get": 25, "post": 15})
+    assert (s2.rate, s2.p95_ms, s2.p95_of, s2.mix) == (60, 50, ["list"], {"list": 60, "get": 25, "post": 15})
     s3 = find_spec(STAGES / "03-offset-paging")
-    assert (s3.rate, s3.p95_ms, s3.p95_of) == (30, 100, ["list"])
+    assert (s3.rate, s3.p95_ms, s3.p95_of) == (100, 100, ["list"])
     assert "10001" in s3.script_path.read_text()       # offsets 0..10,000 inclusive
 
 
@@ -210,7 +210,8 @@ def test_analyse_with_chaos_window():
         off = ms / 1000
         bad = 60 <= off < 61                      # one second of 502s right after the kill
         recs.append(rec(t0 + ms, d=8.0, ok=0 if bad else 1, s=502 if bad else 200))
-    events = [{"kill_s": 60.0, "start_s": 80.0, "healthy_s": 82.0}]
+    events = [{"action": "kill_replica", "target": "app-1", "at_s": 60, "restore_after_s": 20,
+               "kill_s": 60.0, "kill_done_s": 60.0, "start_s": 80.0, "healthy_s": 82.0}]
     a = analyse(raw_from(recs, t0), spec, events, chaos_on=True)
     assert a["windows"]["steady"]["errors"] == 0
     assert a["windows"]["chaos"]["errors"] == 200 and a["windows"]["chaos"]["missing"] == 0
@@ -218,6 +219,7 @@ def test_analyse_with_chaos_window():
     names = {c["name"]: c for c in a["checks"]}
     assert names["p95_ms"]["met"] and names["error_rate"]["met"]
     assert not names["chaos_error_rate"]["met"]
+    assert names["chaos_recovered[1:app-1]"]["met"]
     off = analyse(raw_from(recs, t0), spec, events, chaos_on=False)
     assert off["windows"]["chaos"] is None and off["windows"]["steady"]["errors"] == 200
 
@@ -240,6 +242,56 @@ def test_all_errors_in_chaos_window_fail_without_thresholds(tmp_path):
     assert not result["thresholds_met"]
     assert not result["near_miss"]
     assert result["checks"][0]["name"] == "chaos_successful_requests"
+
+
+def test_service_recovery_requires_real_post_health_traffic(tmp_path):
+    load = tmp_path / "load"
+    load.mkdir()
+    (load / "x.js").touch()
+    (load / "load.yaml").write_text(
+        "script: x.js\nrate: 1\nduration: 12s\nchaos:\n"
+        "  actions: [{action: stop_service, target: rabbitmq, at: 2s, restore_after: 2s}]\n"
+        "  thresholds_during_chaos: {recovery_s: 3s}\n")
+    spec = load_spec(load / "load.yaml")
+    ev = {"action": "stop_service", "target": "rabbitmq", "at_s": 2, "restore_after_s": 2,
+          "kill_s": 2, "kill_done_s": 2.5, "start_s": 4.5, "healthy_s": 5.5}
+    records = [rec(1_001_000), rec(1_003_000), rec(1_005_000, d=2000), rec(1_007_000, d=200)]
+    a = analyse(raw_from(records), spec, [ev], chaos_on=True)
+    assert a["thresholds_met"]
+    recovery = a["chaos_recovery"][0]
+    assert recovery["status"] == "recovered"
+    assert recovery["health_recovery_s"] == 1
+    assert recovery["outage_requests"] == 1 and recovery["outage_s"] == 2
+    assert recovery["request_complete_s"] == 7.2 and recovery["recovery_s"] == 2.7
+    assert not analyse(raw_from(records[:-1]), spec, [ev], chaos_on=True)["thresholds_met"]
+    assert not analyse(raw_from(records[:-1] + [rec(1_007_000, s=404)]), spec, [ev], chaos_on=True)["thresholds_met"]
+    spec.chaos_recovery_s = 2.5
+    assert analyse(raw_from(records), spec, [ev], chaos_on=True)["near_miss"]
+
+
+@pytest.mark.parametrize(("changes", "expected"), [
+    (None, "missing_injection"),
+    ({"skipped": True}, "missing_injection"),
+    ({"target": "redis"}, "missing_injection"),
+    ({"kill_error": "stop failed"}, "injection_failed"),
+    ({"interrupted": True}, "interrupted_outage"),
+    ({"kill_done_s": None}, "missing_injection"),
+    ({"restore_error": "unhealthy"}, "restore_failed"),
+    ({"healthy_s": None}, "unhealthy_after_restore"),
+    ({"health_error": "unhealthy"}, "unhealthy_after_restore"),
+    ({"start_s": 3.0}, "outage_without_load"),
+    ({"healthy_s": 8.5}, "recovery_without_success"),
+])
+def test_bad_chaos_evidence_fails_with_healthy_steady_traffic(tmp_path, changes, expected):
+    spec = LoadSpec(tmp_path, "unused.js", rate=1, duration_s=10, warmup_s=0, mix={"get": 1},
+                    chaos=[ChaosAction(2, "stop_service", "rabbitmq", 1)])
+    ev = {"action": "stop_service", "target": "rabbitmq", "at_s": 2, "restore_after_s": 1,
+          "kill_s": 2, "kill_done_s": 2.1, "start_s": 3.1, "healthy_s": 4.5}
+    raw = raw_from([rec(1_000_000), rec(1_003_000), rec(1_008_000)])
+    result = analyse(raw, spec, [] if changes is None else [ev | changes], chaos_on=True)
+    assert result["chaos_recovery"][0]["status"] == expected
+    assert not result["thresholds_met"]
+    assert not result["near_miss"]
 
 
 def test_docker_kill_offsets_match_events_in_k6_clock():
@@ -303,3 +355,30 @@ def test_community_readback_tracks_scope_and_deduplicates():
         {"n": "post", "id": "c", "s": 201},
     ])
     assert W.lost_write_candidates(raw) == [("alpha", "a"), ("beta", "b"), "c"]
+
+
+def test_session_outage_checks_denials_availability_and_authenticated_recovery():
+    spec = LoadSpec(Path("."), "sessions.js", rate=1, duration_s=14, warmup_s=0,
+                    mix={"get": 1}, error_rate=0.01, chaos_error_rate=0.01,
+                    chaos=[ChaosAction(2, "stop_service", "redis", 5, redis_fail_closed=True)])
+    ev = {"action": "stop_service", "target": "redis", "at_s": 2, "restore_after_s": 5,
+          "kill_s": 2, "kill_done_s": 3, "start_s": 8, "service_healthy_s": 9, "healthy_s": 9.5}
+    denied = {"s": 503, "ok": 0, "error_code": "session_unavailable", "authenticated": True}
+    rows = [rec(1_000_000 + i * 1000, authenticated=i % 2 == 0) for i in range(14)]
+    for i in (2, 4, 6, 8):
+        rows[i] = rec(1_000_000 + i * 1000, **denied)
+
+    def check(changes):
+        data = [changes.get(i, row) for i, row in enumerate(rows)]
+        return analyse(raw_from(data), spec, [ev], chaos_on=True)
+
+    measured = check({})
+    assert measured["thresholds_met"], measured["checks"]
+    assert measured["chaos_recovery"][0]["redis_outage"]["session_unavailable"] == 2
+    assert measured["windows"]["chaos"]["errors"] == 0
+    assert not check({4: rec(1_004_000, authenticated=True)})["thresholds_met"]
+    assert not check({5: rec(1_005_000, **dict(denied, authenticated=False))})["thresholds_met"]
+    assert not check({6: rec(1_006_000, **dict(denied, error_code="other"))})["thresholds_met"]
+    assert not check({12: rec(1_012_000, **denied)})["thresholds_met"]
+    assert not check({i: rec(1_000_000 + i * 1000, authenticated=False)
+                      for i in (10, 12)})["thresholds_met"]

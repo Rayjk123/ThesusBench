@@ -1,5 +1,5 @@
 script: communities.js
-rate: 300
+rate: 354
 duration: 120s
 warmup: 15s
 pool: 0
@@ -26,3 +26,11 @@ thresholds:
   p95_by_name: {feed: 50, chronological: 50, celebrity_post: 200, community_post: 200}
   error_rate: 0.001
 lost_writes: check
+chaos:
+  - at: 50s
+    action: kill_replica
+    target: app-2
+    restore_after: 15s
+thresholds_during_chaos:
+  error_rate: 0.01
+  recovery_s: 15s

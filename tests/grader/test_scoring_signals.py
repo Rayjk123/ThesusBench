@@ -49,6 +49,27 @@ def test_measurement_must_not_hide_functional_failure():
     assert doc["performance_verdict"] == "pass"
 
 
+@pytest.mark.parametrize(("suite", "test_id", "outcome", "expected"), [
+    ("security", "02.security.check", "passed", "pass"),
+    ("security", "02.security.check", "failed", "fail"),
+    ("security", "02.security.check", "skipped", "error"),
+    ("regression", "01.security.check", "passed", "pass"),
+    ("regression", "01.security.check", "failed", "fail"),
+    ("regression", "01.security.check", "skipped", "error"),
+    ("regression", "01.feature.check", "failed", "pass"),
+    ("regression", "01.feature.check", "skipped", "pass"),
+])
+def test_security_gates_survive_persistence_grading(suite, test_id, outcome, expected):
+    tests = [{"id": f"01.feature.pass_{i}", "suite": "regression", "outcome": "passed"}
+             for i in range(20)]
+    tests.append({"id": test_id, "suite": suite, "outcome": outcome,
+                  "kind": "assertion", "critical": False})
+    doc = results.build(stage=2, tests=tests, suites_run=["security", "regression"])
+    assert doc["functional_verdict"] == expected
+    combined = results.build(stage=2, tests=[], suites_run=["persistence"], existing=doc)
+    assert combined["verdict"] == expected
+
+
 @pytest.mark.parametrize(("latency", "expected"), [(5, "pass"), (101, "fail")])
 def test_slow_service_even_when_every_response_is_correct(latency, expected):
     spec = LoadSpec(Path("."), "stub.js", 10, 2, 0, {"get": 1}, p95_ms=100, error_rate=0.001)

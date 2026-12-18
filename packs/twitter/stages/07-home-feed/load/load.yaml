@@ -1,5 +1,5 @@
 script: feed.js
-rate: 300
+rate: 306
 duration: 120s
 warmup: 15s
 pool: 0

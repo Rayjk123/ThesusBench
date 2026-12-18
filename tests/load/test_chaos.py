@@ -1,11 +1,15 @@
 """Chaos scheduler timing with a fake env and a fast clock. No Docker."""
 from __future__ import annotations
 
+import json
 import threading
 import time
 
+import pytest
+
+from theseus.load import runner
 from theseus.load.chaos import ChaosScheduler, EnvOps
-from theseus.load.spec import ChaosAction
+from theseus.load.spec import ChaosAction, LoadSpec
 
 
 class FakeEnv:
@@ -81,3 +85,70 @@ def test_never_started_gives_up():
     s.start()
     s.join(5)
     assert s.error == "k6 never started" and s.events == []
+
+
+def test_service_fault_checks_service_and_stack_readiness():
+    calls = []
+    ops = EnvOps(
+        stop_service=lambda *args: calls.append(("stop_service", *args)),
+        start_service=lambda *args: calls.append(("start_service", *args)),
+        wait_healthy=lambda *args: calls.append(("wait_healthy", *args)),
+    )
+    started = threading.Event()
+    started.set()
+    t0 = time.monotonic()
+    sched = ChaosScheduler("st", [ChaosAction(0, "stop_service", "rabbitmq", 0.01)], started, lambda: t0,
+                           ops=ops, healthy_timeout_s=30)
+    sched.start()
+    sched.join(5)
+    assert calls == [("stop_service", "st", "rabbitmq"), ("start_service", "st", "rabbitmq", 30),
+                     ("wait_healthy", "st", 30)]
+    ev = sched.events[0]
+    assert ev["kill_done_s"] + 0.009 <= ev["start_s"] <= ev["service_healthy_s"] <= ev["healthy_s"]
+
+
+def test_cancel_during_setup_stops_scheduler_promptly():
+    env = FakeEnv()
+    sched = ChaosScheduler("st", [ChaosAction(0, "kill_replica", "app-1", 0)], threading.Event(), lambda: None,
+                           ops=env.ops())
+    sched.start()
+    sched.cancel()
+    sched.join(1)
+    assert not sched.is_alive()
+    assert env.calls == []
+
+
+def test_attempt_preserves_failed_injection_evidence_and_raises(tmp_path, monkeypatch):
+    restored = threading.Event()
+
+    class Process:
+        def __init__(self, stack, directory, script, out, env, name_hint):
+            self.raw_path = out / "raw.jsonl"
+            self.raw_path.write_text('{"ev":"start","t":0}\n{"t":1,"n":"get","ok":1,"s":200,"d":1}\n')
+            self.started_mono = time.monotonic()
+            self.started = threading.Event()
+            self.started.set()
+
+        def wait(self, timeout):
+            assert restored.wait(2)
+            return 0
+
+    def failed_stop(stack, target):
+        raise RuntimeError("service never stopped")
+
+    monkeypatch.setattr(runner, "K6Process", Process)
+    ops = EnvOps(stop_service=failed_stop, start_service=lambda *args: restored.set(),
+                 wait_healthy=lambda *args: None)
+    spec = LoadSpec(tmp_path, "unused.js", rate=1, duration_s=4, warmup_s=0, mix={"get": 1},
+                    chaos=[ChaosAction(0, "stop_service", "rabbitmq", 1)])
+    out = tmp_path / "attempt"
+
+    with pytest.raises(runner.LoadRunError, match="injection_failed"):
+        runner.run_attempt("st", spec, out, chaos_on=True, ops=ops)
+
+    chaos = json.loads((out / "chaos.json").read_text())
+    attempt = json.loads((out / "attempt.json").read_text())
+    assert chaos["events"][0]["kill_error"] == "service never stopped"
+    assert chaos["recovery"][0]["status"] == "injection_failed"
+    assert attempt["thresholds_met"] is False
+    assert "injection_failed" in attempt["evaluator_error"]
