@@ -20,7 +20,11 @@ OP_WORDS = {"get": "read one message", "post": "create", "patch": "edit",
             "feed": "read the home feed", "explore": "read Explore", "notifications": "read the inbox",
             "community_post": "post to a community", "community_reply": "reply in a community",
             "community_explore": "read community Explore", "community_feed": "read a community feed",
-            "community_notifications": "read a community inbox"}
+            "community_notifications": "read a community inbox",
+            "private_member": "read a private post as a member",
+            "private_outsider": "check that a nonmember gets 404 for a private post",
+            "hidden_message": "check that a hidden post returns 404",
+            "report_review": "read the community report queue as a moderator"}
 NAME_WORDS = {"get": "reads of one message", "post": "creates", "patch": "edits",
               "delete": "deletes", "list": "list requests", "login": "logins",
               "walk": "cursor pages up to page 99", "walk_deep": "cursor pages 100 and deeper",

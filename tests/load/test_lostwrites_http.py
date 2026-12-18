@@ -56,8 +56,13 @@ def fault_endpoint():
         def log_message(self, *args):
             pass
 
+    class FaultServer(ThreadingHTTPServer):
+        # Accept a full wave of concurrent probes even before the server thread
+        # gets scheduled. Only the handler should introduce transport faults.
+        request_queue_size = 32
+
     try:
-        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        server = FaultServer(("127.0.0.1", 0), Handler)
     except PermissionError:
         pytest.skip("loopback bind is unavailable")
     with server:

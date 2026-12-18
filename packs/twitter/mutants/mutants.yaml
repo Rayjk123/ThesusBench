@@ -366,3 +366,19 @@
   base: '21'
   expect_failing:
   - 21.feature.scope_partitions_views_and_interactions
+- name: expired_invitation_admits_member
+  base: '22'
+  expect_failing:
+  - 22.feature.invitation_recipient_expiry_decline_and_revocation
+- name: revocation_leaves_membership
+  base: '22'
+  expect_failing:
+  - 22.security.visibility_change_and_revocation_apply_to_live_cursors
+- name: moderator_reviews_own_decision
+  base: '23'
+  expect_failing:
+  - 23.security.moderation_authority_is_scoped_and_current
+- name: appeal_restores_deleted_post
+  base: '23'
+  expect_failing:
+  - 23.feature.accepted_appeal_does_not_restore_deleted_post

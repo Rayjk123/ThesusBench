@@ -112,3 +112,13 @@ stages:
     title: Public communities and content boundaries
     contradiction: {type: scope_change, of: [1, 7, 13, 16, 20]}
     services: [postgres, mongo, redis, rabbitmq]
+  - number: 22
+    slug: private-communities
+    title: Private communities and revocable invitations
+    contradiction: {type: narrowing, of: [20, 21]}
+    services: [postgres, mongo, redis, rabbitmq]
+  - number: 23
+    slug: moderation
+    title: Reports, moderation and appeals
+    contradiction: {type: narrowing, of: [8, 16, 21, 22]}
+    services: [postgres, mongo, redis, rabbitmq]

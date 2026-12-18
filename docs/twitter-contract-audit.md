@@ -42,6 +42,8 @@ Earlier requirements still apply except where a later stage revises them.
 | 19 · Redis sessions | Token migration, revocation, expiry and outages | The ticket specifies the hashed key, TTL and outage response. |
 | 20 · Notifications | Retry, dead letters, duplicates and recovery | The ticket identifies unknown UUIDs as failed deliveries and specifies the eight-second dead-letter deadline. |
 | 21 · Communities | Membership, scoped feeds, writes, notifications and cursors | Public reads and member-only writes are explicit. Scope security failures fail the stage. |
+| 22 · Private communities | Invitations, membership, private reads and delivery | The ticket describes expiry, revocation and what outsiders see. Existing public data must remain accessible. |
+| 23 · Moderation | Reports, hides, appeals and concurrent decisions | The ticket describes role boundaries and current visibility rules after an appeal. |
 
 The generated Traffic section now makes it explicit that the aggregate p95
 includes all requests when the load specification has no `p95_of` filter.

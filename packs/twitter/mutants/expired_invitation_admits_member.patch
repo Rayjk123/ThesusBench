@@ -1,0 +1,11 @@
+--- a/app.py
++++ b/app.py
+@@ -1784,7 +1784,7 @@
+         now = clock_now()
+         if status == decision:
+             return invitation_payload((event_id, row[1], status, expires_at), now)
+-        if decision != "revoked" and (status != "pending" or now >= expires_at or visibility != "private"):
++        if decision != "revoked" and (status != "pending" or visibility != "private"):
+             raise ApiError(409, "invitation_inactive", "invitation is no longer active")
+         if decision == "revoked" and status == "accepted":
+             raise ApiError(409, "invitation_inactive", "revoke the membership of an accepted recipient")

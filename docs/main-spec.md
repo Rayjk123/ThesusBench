@@ -349,7 +349,7 @@ Twitter pack (first pack)
  | Compatibility and retirement
  |
 
-Stages 19–21 are development snapshots. Stages 22–30 are planned. The [rollout plan for Stages 22–30](twitter-stages-22-30.md)
+Stages 19–23 are development snapshots. Stages 24–30 are planned. The [rollout plan for Stages 22–30](twitter-stages-22-30.md)
 defines the product changes and how to verify them. Stage 28 asks every agent
 to undo the ranking experiment introduced in Stage 27, even when that release
 passed all checks.
@@ -604,7 +604,7 @@ The first milestone is a runnable harness with the Twitter pack's stages 1–5 g
  | Twitter stages 6–30 with reference solutions
  | Twitter pack
  | P1
- | Implemented through 21, planned through 30
+ | Implemented through 23, planned through 30
  | 
 | 15
  | Ticket templating and contradiction shuffling
