@@ -1,0 +1,40 @@
+script: communities.js
+rate: 360
+duration: 120s
+warmup: 15s
+pool: 0
+mix:
+  schedule_status: 4
+  delegated_read: 4
+  revoked_read: 2
+  feed: 11
+  hidden_message: 2
+  report_review: 2
+  chronological: 8
+  celebrity_post: 9
+  post: 4
+  explore: 4
+  notifications: 4
+  reply: 4
+  thread: 4
+  community_post: 8
+  community_explore: 5
+  private_member: 4
+  private_outsider: 4
+  community_feed: 8
+  community_notifications: 5
+  community_reply: 4
+thresholds:
+  p95_ms: 100
+  p95_by_name: {feed: 50, chronological: 50, celebrity_post: 200, community_post: 200}
+  error_rate: 0.001
+lost_writes: check
+chaos:
+  - at: 50s
+    action: kill_replica
+    target: app-2
+    restore_after: 15s
+thresholds_during_chaos:
+  error_rate: 0.01
+  recovery_s: 15s
+stretch: v1

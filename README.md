@@ -169,12 +169,12 @@ available in the candidate's Git history. [Pack and harness contract](CONTRACTS.
 | `validate/report.json` | Reference, mutant, and repeat checks for pack validation. |
 
 The first release scores Twitter Stages 1–5. The repository also has development
-snapshots through Stage 23. [Release gates](docs/release-readiness.md)
+snapshots through Stage 26. [Release gates](docs/release-readiness.md)
 
 ### Twitter roadmap
 
 [Load, security and recovery by stage](docs/twitter-reliability.md) · Full runs
-increase traffic from 30 to 354 requests per second through Stage 23. Every
+increase traffic from 30 to 363 requests per second through Stage 26. Every
 active security check must pass. Selected stages stop an app replica, Redis
 or RabbitMQ during traffic and time the recovery.
 
@@ -186,10 +186,12 @@ show the bonus separately from stages completed and retries used.
 [Stage 22](packs/twitter/stages/22-private-communities/ticket.md.tmpl) adds private communities. Revoking membership must cut off access even through an old link or cursor.
 [Stage 23](packs/twitter/stages/23-moderation/ticket.md.tmpl) adds reports, moderation and appeals. A second moderator can restore a hidden post only within current visibility rules.
 
-[Stages 24–30](docs/twitter-stages-22-30.md#stage-24--scheduled-posts) follow the same product through
-scheduling, API changes, account deletion,
-a ranking experiment and rollback, community mergers and API retirement.
-These planned stages do not count toward current scores.
+[Stage 24](packs/twitter/stages/24-scheduling/ticket.md.tmpl) publishes scheduled posts after checking current permissions.
+[Stage 25](packs/twitter/stages/25-scoped-api/ticket.md.tmpl) gives third-party clients revocable access to read or publish.
+[Stage 26](packs/twitter/stages/26-account/ticket.md.tmpl) adds private data exports and account deletion.
+
+[Stages 27–30](docs/twitter-stages-22-30.md) cover a ranking experiment and rollback,
+community mergers and API retirement. These stages are planned.
 
 ## Contributing
 

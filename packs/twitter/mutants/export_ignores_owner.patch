@@ -1,0 +1,9 @@
+--- a/app.py
++++ b/app.py
+@@ -1660,5 +1660,5 @@
+         row = conn.execute(
+             "SELECT expires_at, CASE WHEN %s THEN payload END FROM account_exports"
+-            " WHERE id = %s AND user_id = %s", (download, eid, uid),
++            " WHERE id = %s AND (user_id = %s OR %s)", (download, eid, uid, download),
+         ).fetchone()
+         if not row:

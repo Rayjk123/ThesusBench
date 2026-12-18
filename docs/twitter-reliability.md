@@ -8,7 +8,7 @@ within the same revision, hardware class and attempt budget.
 
 ## Stretch targets
 
-All 23 development stages opt into `stretch: v1` in their load files. The
+All 26 development stages opt into `stretch: v1` in their load files. The
 generated ticket lists exact targets before the agent starts. Required still
 means the stage passed. Advanced earns one point and Exceptional earns two
 points total. Each tier requires every applicable limit in its column.
@@ -60,9 +60,12 @@ read fails performance grading.
 | 20 | 345 | Recipient-only inboxes and blocked actors | Stop RabbitMQ during traffic and test redelivery separately |
 | 21–22 | 348, 351 | Scope isolation, invitation expiry and revocation | Revoke access while notifications are queued |
 | 23 | 354 | Moderator authority and independent appeals | Lose a replica during traffic and restart during appeal tests |
+| 24 | 357 | Only owners see schedules, publication rechecks permissions | Lose a replica while twelve posts come due together |
+| 25 | 360 | Compare active and revoked grants for private reads | Check delegated access while a replica is down and after it rejoins |
+| 26 | 363 | Owner export download and non-owner denial | Repeat the outage under export, delegated and scheduling traffic |
 
 The initial ramp keeps the 300 requests per second target at Stage 5. Every
-later stage adds 3 requests per second through Stage 23. The endpoint mix,
+later stage adds 3 requests per second through Stage 26. The endpoint mix,
 data volume and work per request change too. A doubling of target traffic
 does not imply a doubling of difficulty.
 
@@ -91,7 +94,7 @@ outage responses during shutdown through Redis readiness are exempt from
 the error budget. A new authenticated request must succeed within 15 seconds
 of restart. Normal error limits still apply to steady traffic.
 
-Stage 1 requires recovery within the scenario. Stages 18 and 23 require
+Stage 1 requires recovery within the scenario. Stages 18 and 23–26 require
 recovery in under 15 seconds after a restart request. At Stage 20 RabbitMQ
 has a 30-second recovery budget. This measures broker readiness and the
 return of successful API traffic. Separate tests check that queued actions
@@ -111,7 +114,7 @@ replica offline, Stage 18 missed its outage budget at 430 requests per
 second. Later workloads also missed latency or error limits. The smaller
 step above keeps the same latency, error and data integrity rules.
 
-In local Docker checks, each of the 23 workloads passed on a restored
+In local Docker checks, each of the first 23 workloads passed on a restored
 reference checkpoint at the listed rate. Each fault below lasted its
 configured duration. Recovery is measured from the restart request.
 
@@ -133,7 +136,7 @@ These are individual calibration observations. They do not measure model
 performance or qualify a full release. The [release checklist](release-readiness.md)
 requires independent continuous runs on the declared hardware.
 
-## Planned checks for Stages 24–30
+## Planned checks for Stages 27–30
 
 These are design targets. Set exact rates and deadlines after measuring the
 reference on the declared runner. Preserve direct comparisons where a rollback
@@ -142,9 +145,6 @@ new ticket explicitly retires the behavior.
 
 | Stage | Load plan | Permission check | Fault and recovery evidence |
 | --- | --- | --- | --- |
-| 24 · Scheduling | Add bursts at shared due times | Recheck membership and deletion before publishing | Stop a worker around publication. Prove one visible post per eligible job and none for cancellations. |
-| 25 · Third-party API | Mix delegated calls with first-party traffic | Reject revoked or insufficient scopes across replicas | Restart a replica during revocation. Confirm access stays revoked. |
-| 26 · Export and deletion | Run exports alongside normal reads and writes | Verify export ownership and deletion boundaries | Interrupt a deletion job. Resume cleanup without losing other users' replies. |
 | 27 · Ranking experiment | Add a repeatable spike over the steady baseline | Filter blocked and private content in precomputed results | Stop a ranking worker. Measure freshness and backlog recovery. |
 | 28 · Rollback | Replay the Stage 27 trace and cohort | Recheck visibility with existing cursors | Roll back ranking while writes continue. Verify order and accepted writes. |
 | 29 · Community merge | Mix old links and merged community traffic | Reconcile membership and moderator permissions | Interrupt the migration and resume without duplicate or exposed content. |

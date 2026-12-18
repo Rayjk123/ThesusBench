@@ -382,3 +382,27 @@
   base: '23'
   expect_failing:
   - 23.feature.accepted_appeal_does_not_restore_deleted_post
+- name: schedule_author_bypass
+  base: '24'
+  expect_failing:
+  - 24.security.schedule_is_owner_only
+- name: schedule_cancel_overwrites_publication
+  base: '24'
+  expect_failing:
+  - 24.feature.reschedule_cancel_and_publication_race
+- name: delegated_scope_ignored
+  base: '25'
+  expect_failing:
+  - 25.security.independent_scopes_on_every_replica
+- name: delegated_client_ignored
+  base: '25'
+  expect_failing:
+  - 25.security.client_binding_and_session_separation
+- name: export_ignores_owner
+  base: '26'
+  expect_failing:
+  - 26.security.export_owner_only
+- name: export_window_inclusive
+  base: '26'
+  expect_failing:
+  - 26.feature.export_contents_and_exact_expiry

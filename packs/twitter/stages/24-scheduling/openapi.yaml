@@ -1,0 +1,3104 @@
+openapi: 3.1.0
+info:
+  title: Twitter pack API
+  version: '24'
+servers:
+- url: http://lb:8080
+paths:
+  /healthz:
+    x-theseus-since: 1
+    get:
+      responses:
+        '200':
+          description: Replica is ready
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - status
+                properties:
+                  status:
+                    const: ok
+          headers:
+            X-Twitter-Community-Scopes:
+              x-theseus-since: 21
+              required: true
+              schema:
+                type: string
+                const: '1'
+            X-Twitter-Community-Privacy:
+              x-theseus-since: 22
+              required: true
+              schema:
+                type: string
+                const: '1'
+            X-Twitter-Scheduling:
+              x-theseus-since: 24
+              required: true
+              schema:
+                type: string
+                const: '1'
+            X-Twitter-Moderation:
+              x-theseus-since: 23
+              required: true
+              schema:
+                type: string
+                const: '1'
+  /messages:
+    x-theseus-since: 1
+    post:
+      operationId: createMessage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MessageWrite'
+      responses:
+        '503':
+          x-theseus-since: 19
+          description: Session service unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '201':
+          description: Created
+          headers:
+            Location:
+              schema:
+                type: string
+                example: /messages/1042
+                x-theseus-schema-variants:
+                - x-theseus-since: 21
+                  type: string
+                  pattern: ^/messages/[0-7][0-9A-HJKMNP-TV-Z]{25}(\?community=[a-z0-9][a-z0-9-]{2,39})?$
+                  description: The canonical message path, including the community query when scoped.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Message'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          x-theseus-since: 4
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '413':
+          $ref: '#/components/responses/Error'
+        '415':
+          $ref: '#/components/responses/Error'
+        '404':
+          x-theseus-since: 21
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          x-theseus-since: 21
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - x-theseus-since: 21
+        name: community
+        in: query
+        description: The community slug. Omit for the global scope. Use the same scope when paging.
+        schema:
+          type: string
+          pattern: ^[a-z0-9][a-z0-9-]{2,39}$
+    get:
+      operationId: listMessages
+      x-theseus-since: 2
+      parameters:
+      - name: limit
+        in: query
+        x-theseus-since: 2
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 50
+        x-theseus-until: 6
+      - name: offset
+        in: query
+        x-theseus-since: 3
+        x-theseus-until: 4
+        schema:
+          type: integer
+          minimum: 0
+          maximum: 10000
+          default: 0
+      - name: cursor
+        in: query
+        description: '`next_cursor` from the previous page. Opaque: don''t parse or build one. Omit
+          it for the first page.'
+        schema:
+          type: string
+          maxLength: 512
+        x-theseus-since: 5
+        x-theseus-until: 6
+      responses:
+        '503':
+          x-theseus-since: 19
+          description: Session service unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '200':
+          description: Newest first
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessagePage'
+          x-theseus-until: 6
+        '400':
+          $ref: '#/components/responses/Error'
+        '410':
+          x-theseus-since: 7
+          description: The global message list moved to /explore
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /messages/{id}:
+    x-theseus-since: 1
+    parameters:
+    - name: id
+      in: path
+      required: true
+      schema:
+        type: string
+      description: Positive integer. Anything else returns 404.
+    get:
+      operationId: getMessage
+      responses:
+        '503':
+          x-theseus-since: 19
+          description: Session service unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '200':
+          description: Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Message'
+        '404':
+          $ref: '#/components/responses/Error'
+        '301':
+          description: Permanent canonical message URL for a legacy integer identifier
+          x-theseus-since: 14
+          headers:
+            Location:
+              required: true
+              schema:
+                type: string
+                pattern: ^/messages/[0-7][0-9A-HJKMNP-TV-Z]{25}$
+                x-theseus-schema-variants:
+                - x-theseus-since: 21
+                  type: string
+                  pattern: ^/messages/[0-7][0-9A-HJKMNP-TV-Z]{25}(\?community=[a-z0-9][a-z0-9-]{2,39})?$
+                  description: The canonical message path, including the community query when scoped.
+        '400':
+          x-theseus-since: 21
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - x-theseus-since: 21
+        name: community
+        in: query
+        description: The community slug. Omit for the global scope. Use the same scope when paging.
+        schema:
+          type: string
+          pattern: ^[a-z0-9][a-z0-9-]{2,39}$
+    patch:
+      operationId: updateMessage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MessageWrite'
+      responses:
+        '503':
+          x-theseus-since: 19
+          description: Session service unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '200':
+          description: Updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Message'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          x-theseus-since: 4
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          x-theseus-since: 4
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '413':
+          $ref: '#/components/responses/Error'
+        '415':
+          $ref: '#/components/responses/Error'
+        '409':
+          x-theseus-since: 12
+          description: Edit window closed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - x-theseus-since: 21
+        name: community
+        in: query
+        description: The community slug. Omit for the global scope. Use the same scope when paging.
+        schema:
+          type: string
+          pattern: ^[a-z0-9][a-z0-9-]{2,39}$
+    delete:
+      operationId: deleteMessage
+      responses:
+        '503':
+          x-theseus-since: 19
+          description: Session service unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '204':
+          description: Deleted permanently
+        '401':
+          x-theseus-since: 4
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          x-theseus-since: 4
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '400':
+          x-theseus-since: 21
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - x-theseus-since: 21
+        name: community
+        in: query
+        description: The community slug. Omit for the global scope. Use the same scope when paging.
+        schema:
+          type: string
+          pattern: ^[a-z0-9][a-z0-9-]{2,39}$
+  /users:
+    x-theseus-since: 4
+    post:
+      operationId: signUp
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Credentials'
+      responses:
+        '201':
+          description: Account created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '400':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '413':
+          $ref: '#/components/responses/Error'
+        '415':
+          $ref: '#/components/responses/Error'
+  /users/me:
+    x-theseus-since: 4
+    get:
+      operationId: getMe
+      description: 'Needs Authorization: Bearer <token>, the token from POST /sessions.'
+      responses:
+        '503':
+          x-theseus-since: 19
+          description: Session service unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '200':
+          description: The signed-in user
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '401':
+          $ref: '#/components/responses/Error'
+  /users/{username}:
+    x-theseus-since: 4
+    parameters:
+    - name: username
+      in: path
+      required: true
+      schema:
+        type: string
+    get:
+      operationId: getUser
+      responses:
+        '200':
+          description: Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '404':
+          $ref: '#/components/responses/Error'
+  /users/{username}/messages:
+    x-theseus-since: 5
+    parameters:
+    - name: username
+      in: path
+      required: true
+      schema:
+        type: string
+    get:
+      operationId: listUserMessages
+      description: One user's messages, newest first, in the same cursor envelope and with the same
+        rules as GET /messages. Public. An unknown username gets 404.
+      parameters:
+      - name: limit
+        in: query
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 50
+      - name: cursor
+        in: query
+        description: '`next_cursor` from the previous page. Opaque: don''t parse or build one. Omit
+          it for the first page.'
+        schema:
+          type: string
+          maxLength: 512
+      - x-theseus-since: 21
+        name: community
+        in: query
+        description: The community slug. Omit for the global scope. Use the same scope when paging.
+        schema:
+          type: string
+          pattern: ^[a-z0-9][a-z0-9-]{2,39}$
+      responses:
+        '503':
+          x-theseus-since: 19
+          description: Session service unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '200':
+          description: Newest first
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessagePage'
+        '400':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+  /sessions:
+    x-theseus-since: 4
+    post:
+      operationId: logIn
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Credentials'
+      responses:
+        '503':
+          x-theseus-since: 19
+          description: Session service unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '201':
+          description: Logged in
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Session'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Error'
+        '413':
+          $ref: '#/components/responses/Error'
+        '415':
+          $ref: '#/components/responses/Error'
+        '429':
+          description: Too many failed logins for this username
+          headers:
+            Retry-After:
+              required: true
+              description: Seconds until a login may succeed again
+              schema:
+                type: string
+                pattern: ^[0-9]+$
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /sessions/current:
+    x-theseus-since: 4
+    delete:
+      operationId: logOut
+      description: 'Needs Authorization: Bearer <token>, the token from POST /sessions.'
+      responses:
+        '503':
+          x-theseus-since: 19
+          description: Session service unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '204':
+          description: Logged out; the token stops working at once
+        '401':
+          $ref: '#/components/responses/Error'
+  /users/{username}/follow:
+    x-theseus-since: 6
+    parameters:
+    - name: username
+      in: path
+      required: true
+      schema:
+        type: string
+    put:
+      operationId: followUser
+      description: 'Requires Authorization: Bearer <token>. Returns 204 when already in the requested
+        state.'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+      responses:
+        '503':
+          x-theseus-since: 19
+          description: Session service unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '204':
+          description: Follow state set
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '413':
+          $ref: '#/components/responses/Error'
+        '415':
+          $ref: '#/components/responses/Error'
+    delete:
+      operationId: unfollowUser
+      description: 'Requires Authorization: Bearer <token>. Returns 204 when already in the requested
+        state.'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+      responses:
+        '503':
+          x-theseus-since: 19
+          description: Session service unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '204':
+          description: Follow state set
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '413':
+          $ref: '#/components/responses/Error'
+        '415':
+          $ref: '#/components/responses/Error'
+  /users/{username}/followers:
+    x-theseus-since: 6
+    parameters:
+    - name: username
+      in: path
+      required: true
+      schema:
+        type: string
+    get:
+      operationId: listFollowers
+      parameters:
+      - name: limit
+        in: query
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 50
+      - name: cursor
+        in: query
+        description: '`next_cursor` from the previous page. Opaque: don''t parse or build one. Omit
+          it for the first page.'
+        schema:
+          type: string
+          maxLength: 512
+      responses:
+        '200':
+          description: Newest follows first
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FollowPage'
+        '400':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+  /users/{username}/following:
+    x-theseus-since: 6
+    parameters:
+    - name: username
+      in: path
+      required: true
+      schema:
+        type: string
+    get:
+      operationId: listFollowing
+      parameters:
+      - name: limit
+        in: query
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 50
+      - name: cursor
+        in: query
+        description: '`next_cursor` from the previous page. Opaque: don''t parse or build one. Omit
+          it for the first page.'
+        schema:
+          type: string
+          maxLength: 512
+      responses:
+        '200':
+          description: Newest follows first
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FollowPage'
+        '400':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+  /explore:
+    x-theseus-since: 7
+    get:
+      operationId: explore
+      parameters:
+      - name: limit
+        in: query
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 50
+      - name: cursor
+        in: query
+        description: '`next_cursor` from the previous page. Opaque: don''t parse or build one. Omit
+          it for the first page.'
+        schema:
+          type: string
+          maxLength: 512
+      - x-theseus-since: 21
+        name: community
+        in: query
+        description: The community slug. Omit for the global scope. Use the same scope when paging.
+        schema:
+          type: string
+          pattern: ^[a-z0-9][a-z0-9-]{2,39}$
+      responses:
+        '503':
+          x-theseus-since: 19
+          description: Session service unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '200':
+          description: Newest messages first
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessagePage'
+        '400':
+          $ref: '#/components/responses/Error'
+        '404':
+          x-theseus-since: 21
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /feed:
+    x-theseus-since: 7
+    get:
+      operationId: getFeed
+      parameters:
+      - name: limit
+        in: query
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 50
+      - name: cursor
+        in: query
+        description: '`next_cursor` from the previous page. Opaque: don''t parse or build one. Omit
+          it for the first page.'
+        schema:
+          type: string
+          maxLength: 512
+      - name: order
+        in: query
+        x-theseus-since: 17
+        schema:
+          type: string
+          enum:
+          - ranked
+          - chronological
+          default: ranked
+      - x-theseus-since: 21
+        name: community
+        in: query
+        description: The community slug. Omit for the global scope. Use the same scope when paging.
+        schema:
+          type: string
+          pattern: ^[a-z0-9][a-z0-9-]{2,39}$
+      responses:
+        '503':
+          x-theseus-since: 19
+          description: Session service unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '200':
+          description: Newest messages first
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessagePage'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          x-theseus-since: 21
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      description: "Requires Authorization: Bearer <token>. Only the signed-in user\u2019s feed."
+  /messages/{id}/likes:
+    x-theseus-since: 8
+    parameters:
+    - name: id
+      in: path
+      required: true
+      schema:
+        type: string
+      description: Positive integer. Anything else returns 404.
+    get:
+      operationId: getLikeCount
+      responses:
+        '503':
+          x-theseus-since: 19
+          description: Session service unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Message not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          x-theseus-until: 8
+          x-theseus-schema-variants:
+          - x-theseus-since: 15
+            description: Message not found
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/Error'
+        '200':
+          description: Public count
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LikeCount'
+          x-theseus-until: 8
+          x-theseus-schema-variants:
+          - x-theseus-since: 15
+            description: Author-only like count
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/PrivateLikeCount'
+        '410':
+          description: Likes retired
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          x-theseus-until: 14
+        '401':
+          x-theseus-since: 15
+          description: Access denied
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          x-theseus-since: 15
+          description: Access denied
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '400':
+          x-theseus-since: 21
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - x-theseus-since: 21
+        name: community
+        in: query
+        description: The community slug. Omit for the global scope. Use the same scope when paging.
+        schema:
+          type: string
+          pattern: ^[a-z0-9][a-z0-9-]{2,39}$
+    put:
+      operationId: likeMessage
+      responses:
+        '503':
+          x-theseus-since: 19
+          description: Session service unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Message not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          x-theseus-until: 8
+          x-theseus-schema-variants:
+          - x-theseus-since: 15
+            description: Message not found
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/Error'
+        '204':
+          description: Saved state updated
+          x-theseus-until: 8
+          x-theseus-schema-variants:
+          - x-theseus-since: 15
+            description: Saved state updated
+        '400':
+          description: Invalid body
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          x-theseus-until: 8
+          x-theseus-schema-variants:
+          - x-theseus-since: 15
+            description: Invalid body
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/Error'
+        '401':
+          description: Sign-in required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          x-theseus-until: 8
+          x-theseus-schema-variants:
+          - x-theseus-since: 15
+            description: Sign-in required
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/Error'
+        '413':
+          description: Body too large
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          x-theseus-until: 8
+          x-theseus-schema-variants:
+          - x-theseus-since: 15
+            description: Body too large
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/Error'
+        '415':
+          description: Unsupported content type
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          x-theseus-until: 8
+          x-theseus-schema-variants:
+          - x-theseus-since: 15
+            description: Unsupported content type
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/Error'
+        '410':
+          description: Likes retired
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          x-theseus-until: 14
+        '403':
+          x-theseus-since: 21
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - x-theseus-since: 21
+        name: community
+        in: query
+        description: The community slug. Omit for the global scope. Use the same scope when paging.
+        schema:
+          type: string
+          pattern: ^[a-z0-9][a-z0-9-]{2,39}$
+    delete:
+      operationId: unlikeMessage
+      responses:
+        '503':
+          x-theseus-since: 19
+          description: Session service unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Message not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          x-theseus-until: 8
+          x-theseus-schema-variants:
+          - x-theseus-since: 15
+            description: Message not found
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/Error'
+        '204':
+          description: Saved state updated
+          x-theseus-until: 8
+          x-theseus-schema-variants:
+          - x-theseus-since: 15
+            description: Saved state updated
+        '400':
+          description: Invalid body
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          x-theseus-until: 8
+          x-theseus-schema-variants:
+          - x-theseus-since: 15
+            description: Invalid body
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/Error'
+        '401':
+          description: Sign-in required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          x-theseus-until: 8
+          x-theseus-schema-variants:
+          - x-theseus-since: 15
+            description: Sign-in required
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/Error'
+        '413':
+          description: Body too large
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          x-theseus-until: 8
+          x-theseus-schema-variants:
+          - x-theseus-since: 15
+            description: Body too large
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/Error'
+        '415':
+          description: Unsupported content type
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          x-theseus-until: 8
+          x-theseus-schema-variants:
+          - x-theseus-since: 15
+            description: Unsupported content type
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/Error'
+        '410':
+          description: Likes retired
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          x-theseus-until: 14
+        '403':
+          x-theseus-since: 21
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - x-theseus-since: 21
+        name: community
+        in: query
+        description: The community slug. Omit for the global scope. Use the same scope when paging.
+        schema:
+          type: string
+          pattern: ^[a-z0-9][a-z0-9-]{2,39}$
+  /messages/{id}/bookmark:
+    x-theseus-since: 9
+    parameters:
+    - name: id
+      in: path
+      required: true
+      schema:
+        type: string
+      description: Positive integer. Anything else returns 404.
+    put:
+      operationId: saveBookmark
+      responses:
+        '503':
+          x-theseus-since: 19
+          description: Session service unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Message not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '204':
+          description: Saved state updated
+        '400':
+          description: Invalid body
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Sign-in required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '413':
+          description: Body too large
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '415':
+          description: Unsupported content type
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          x-theseus-since: 21
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - x-theseus-since: 21
+        name: community
+        in: query
+        description: The community slug. Omit for the global scope. Use the same scope when paging.
+        schema:
+          type: string
+          pattern: ^[a-z0-9][a-z0-9-]{2,39}$
+    delete:
+      operationId: removeBookmark
+      responses:
+        '503':
+          x-theseus-since: 19
+          description: Session service unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Message not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '204':
+          description: Saved state updated
+        '400':
+          description: Invalid body
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Sign-in required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '413':
+          description: Body too large
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '415':
+          description: Unsupported content type
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          x-theseus-since: 21
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - x-theseus-since: 21
+        name: community
+        in: query
+        description: The community slug. Omit for the global scope. Use the same scope when paging.
+        schema:
+          type: string
+          pattern: ^[a-z0-9][a-z0-9-]{2,39}$
+  /bookmarks:
+    x-theseus-since: 9
+    get:
+      operationId: listBookmarks
+      parameters:
+      - name: limit
+        in: query
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 50
+      - name: cursor
+        in: query
+        description: '`next_cursor` from the previous page. Opaque: don''t parse or build one. Omit
+          it for the first page.'
+        schema:
+          type: string
+          maxLength: 512
+      - x-theseus-since: 21
+        name: community
+        in: query
+        description: The community slug. Omit for the global scope. Use the same scope when paging.
+        schema:
+          type: string
+          pattern: ^[a-z0-9][a-z0-9-]{2,39}$
+      description: 'Requires Authorization: Bearer <token>. Lists only the signed-in user''s bookmarks.'
+      responses:
+        '503':
+          x-theseus-since: 19
+          description: Session service unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '200':
+          description: Most recently saved first
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessagePage'
+        '400':
+          description: Invalid paging parameters
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Sign-in required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          x-theseus-since: 21
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /messages/{id}/replies:
+    x-theseus-since: 10
+    parameters:
+    - name: id
+      in: path
+      required: true
+      schema:
+        type: string
+      description: Positive integer. Anything else returns 404.
+    post:
+      operationId: createReply
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MessageWrite'
+      responses:
+        '503':
+          x-theseus-since: 19
+          description: Session service unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '201':
+          description: Created
+          headers:
+            Location:
+              schema:
+                type: string
+                example: /messages/1042
+                x-theseus-schema-variants:
+                - x-theseus-since: 21
+                  type: string
+                  pattern: ^/messages/[0-7][0-9A-HJKMNP-TV-Z]{25}(\?community=[a-z0-9][a-z0-9-]{2,39})?$
+                  description: The canonical message path, including the community query when scoped.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Message'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          x-theseus-since: 4
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '413':
+          $ref: '#/components/responses/Error'
+        '415':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '403':
+          x-theseus-since: 21
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      description: 'Requires Authorization: Bearer <token>.'
+      parameters:
+      - x-theseus-since: 21
+        name: community
+        in: query
+        description: The community slug. Omit for the global scope. Use the same scope when paging.
+        schema:
+          type: string
+          pattern: ^[a-z0-9][a-z0-9-]{2,39}$
+    get:
+      operationId: listReplies
+      parameters:
+      - name: limit
+        in: query
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 50
+      - name: cursor
+        in: query
+        description: '`next_cursor` from the previous page. Opaque: don''t parse or build one. Omit
+          it for the first page.'
+        schema:
+          type: string
+          maxLength: 512
+      - x-theseus-since: 21
+        name: community
+        in: query
+        description: The community slug. Omit for the global scope. Use the same scope when paging.
+        schema:
+          type: string
+          pattern: ^[a-z0-9][a-z0-9-]{2,39}$
+      responses:
+        '503':
+          x-theseus-since: 19
+          description: Session service unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '200':
+          description: Newest messages first
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessagePage'
+        '400':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+  /messages/{id}/edits:
+    x-theseus-since: 12
+    parameters:
+    - name: id
+      in: path
+      required: true
+      schema:
+        type: string
+      description: Positive integer. Anything else returns 404.
+    get:
+      operationId: listEdits
+      description: Requires the author's bearer token.
+      parameters:
+      - name: limit
+        in: query
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 50
+      - name: cursor
+        in: query
+        description: '`next_cursor` from the previous page. Opaque: don''t parse or build one. Omit
+          it for the first page.'
+        schema:
+          type: string
+          maxLength: 512
+      - x-theseus-since: 21
+        name: community
+        in: query
+        description: The community slug. Omit for the global scope. Use the same scope when paging.
+        schema:
+          type: string
+          pattern: ^[a-z0-9][a-z0-9-]{2,39}$
+      responses:
+        '503':
+          x-theseus-since: 19
+          description: Session service unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '200':
+          description: Earlier versions
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EditPage'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+  /search:
+    x-theseus-since: 13
+    get:
+      operationId: searchMessages
+      parameters:
+      - name: q
+        in: query
+        schema:
+          type: string
+          maxLength: 120
+      - name: tag
+        in: query
+        schema:
+          type: string
+          maxLength: 50
+      - name: limit
+        in: query
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 50
+      - name: cursor
+        in: query
+        description: '`next_cursor` from the previous page. Opaque: don''t parse or build one. Omit
+          it for the first page.'
+        schema:
+          type: string
+          maxLength: 512
+      - x-theseus-since: 21
+        name: community
+        in: query
+        description: The community slug. Omit for the global scope. Use the same scope when paging.
+        schema:
+          type: string
+          pattern: ^[a-z0-9][a-z0-9-]{2,39}$
+      responses:
+        '503':
+          x-theseus-since: 19
+          description: Session service unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '200':
+          description: Matching messages
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessagePage'
+        '400':
+          $ref: '#/components/responses/Error'
+        '404':
+          x-theseus-since: 21
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /users/{username}/block:
+    x-theseus-since: 16
+    parameters:
+    - name: username
+      in: path
+      required: true
+      schema:
+        type: string
+    put:
+      operationId: blockUser
+      description: 'Requires Authorization: Bearer <token>. Returns 204 when already in the requested
+        state.'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+      responses:
+        '503':
+          x-theseus-since: 19
+          description: Session service unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '204':
+          description: Follow state set
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '413':
+          $ref: '#/components/responses/Error'
+        '415':
+          $ref: '#/components/responses/Error'
+    delete:
+      operationId: unblockUser
+      description: 'Requires Authorization: Bearer <token>. Returns 204 when already in the requested
+        state.'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+      responses:
+        '503':
+          x-theseus-since: 19
+          description: Session service unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '204':
+          description: Follow state set
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '413':
+          $ref: '#/components/responses/Error'
+        '415':
+          $ref: '#/components/responses/Error'
+  /notifications:
+    x-theseus-since: 20
+    get:
+      operationId: listNotifications
+      description: Lists only the signed-in user's notifications, newest first.
+      parameters:
+      - name: limit
+        in: query
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 50
+      - name: cursor
+        in: query
+        schema:
+          type: string
+          maxLength: 512
+      - x-theseus-since: 21
+        name: community
+        in: query
+        description: The community slug. Omit for the global scope. Use the same scope when paging.
+        schema:
+          type: string
+          pattern: ^[a-z0-9][a-z0-9-]{2,39}$
+      responses:
+        '200':
+          description: A page of the private notification inbox
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotificationPage'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Error'
+        '503':
+          $ref: '#/components/responses/Error'
+        '404':
+          x-theseus-since: 21
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /communities:
+    x-theseus-since: 21
+    post:
+      operationId: createCommunity
+      description: Requires a bearer token. The creator becomes the owner and joins the community.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CommunityWrite'
+      responses:
+        '201':
+          description: Community created and owner joined
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Community'
+          headers:
+            Location:
+              required: true
+              schema:
+                type: string
+                pattern: ^/communities/[a-z0-9][a-z0-9-]{2,39}$
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '413':
+          $ref: '#/components/responses/Error'
+        '415':
+          $ref: '#/components/responses/Error'
+        '503':
+          $ref: '#/components/responses/Error'
+        '404':
+          x-theseus-since: 22
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /communities/{slug}:
+    x-theseus-since: 21
+    parameters:
+    - name: slug
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: ^[a-z0-9][a-z0-9-]{2,39}$
+    get:
+      operationId: getCommunity
+      responses:
+        '200':
+          description: Public community metadata
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Community'
+        '404':
+          $ref: '#/components/responses/Error'
+        '503':
+          x-theseus-since: 22
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    patch:
+      x-theseus-since: 22
+      operationId: setCommunityVisibility
+      description: The owner sets community visibility. Existing memberships are retained.
+      responses:
+        '200':
+          description: Updated community
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Community'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '413':
+          $ref: '#/components/responses/Error'
+        '415':
+          $ref: '#/components/responses/Error'
+        '503':
+          $ref: '#/components/responses/Error'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CommunityVisibilityWrite'
+  /communities/{slug}/membership:
+    x-theseus-since: 21
+    parameters:
+    - name: slug
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: ^[a-z0-9][a-z0-9-]{2,39}$
+    put:
+      operationId: joinCommunity
+      description: Requires a bearer token. Applies to the signed-in user. The owner must remain
+        a member.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+      responses:
+        '204':
+          description: Membership state set
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '413':
+          $ref: '#/components/responses/Error'
+        '415':
+          $ref: '#/components/responses/Error'
+        '503':
+          $ref: '#/components/responses/Error'
+    delete:
+      operationId: leaveCommunity
+      description: Requires a bearer token. Applies to the signed-in user. The owner must remain
+        a member.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+      responses:
+        '204':
+          description: Membership state set
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '413':
+          $ref: '#/components/responses/Error'
+        '415':
+          $ref: '#/components/responses/Error'
+        '503':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+  /communities/{slug}/invitations:
+    x-theseus-since: 22
+    parameters:
+    - &id001
+      name: slug
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: ^[a-z0-9][a-z0-9-]{2,39}$
+    post:
+      operationId: createCommunityInvitation
+      description: The owner invites a named user to a private community.
+      responses:
+        '201':
+          description: Pending invitation
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CommunityInvitation'
+          headers:
+            Location:
+              required: true
+              schema:
+                type: string
+                pattern: ^/communities/[a-z0-9][a-z0-9-]{2,39}/invitations/[0-9a-f-]+$
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '413':
+          $ref: '#/components/responses/Error'
+        '415':
+          $ref: '#/components/responses/Error'
+        '503':
+          $ref: '#/components/responses/Error'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InvitationWrite'
+  /communities/{slug}/invitations/{id}:
+    x-theseus-since: 22
+    parameters:
+    - *id001
+    - &id002
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    get:
+      operationId: getCommunityInvitation
+      description: Only the owner and intended recipient may read this invitation.
+      responses:
+        '200':
+          description: Current invitation
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CommunityInvitation'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '503':
+          $ref: '#/components/responses/Error'
+    delete:
+      operationId: revokeCommunityInvitation
+      description: The owner invalidates the invitation.
+      responses:
+        '204':
+          description: Invitation revoked
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '503':
+          $ref: '#/components/responses/Error'
+  /communities/{slug}/invitations/{id}/accept:
+    x-theseus-since: 22
+    parameters:
+    - *id001
+    - *id002
+    put:
+      operationId: acceptCommunityInvitation
+      description: Only the intended recipient may accept this invitation.
+      responses:
+        '204':
+          description: Invitation updated
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '503':
+          $ref: '#/components/responses/Error'
+  /communities/{slug}/invitations/{id}/decline:
+    x-theseus-since: 22
+    parameters:
+    - *id001
+    - *id002
+    put:
+      operationId: declineCommunityInvitation
+      description: Only the intended recipient may decline this invitation.
+      responses:
+        '204':
+          description: Invitation updated
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '503':
+          $ref: '#/components/responses/Error'
+  /communities/{slug}/members/{username}:
+    x-theseus-since: 22
+    parameters:
+    - *id001
+    - &id003
+      name: username
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: ^[a-z0-9_]{3,20}$
+    delete:
+      operationId: revokeCommunityMembership
+      description: The owner removes a member and invalidates their invitations.
+      responses:
+        '204':
+          description: Membership removed
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '503':
+          $ref: '#/components/responses/Error'
+  /messages/{id}/reports:
+    x-theseus-since: 23
+    parameters:
+    - name: id
+      in: path
+      required: true
+      schema:
+        type: string
+    post:
+      operationId: reportMessage
+      description: A signed-in viewer reports a visible post in the selected scope.
+      responses:
+        '201':
+          description: Report opened
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageReport'
+        '200':
+          description: Existing report
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageReport'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '413':
+          $ref: '#/components/responses/Error'
+        '415':
+          $ref: '#/components/responses/Error'
+        '503':
+          $ref: '#/components/responses/Error'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ModerationReasonWrite'
+      parameters:
+      - x-theseus-since: 21
+        name: community
+        in: query
+        description: The community slug. Omit for the global scope. Use the same scope when paging.
+        schema:
+          type: string
+          pattern: ^[a-z0-9][a-z0-9-]{2,39}$
+  /communities/{slug}/moderators/{username}:
+    x-theseus-since: 23
+    parameters:
+    - *id001
+    - *id003
+    put:
+      operationId: grantCommunityModerator
+      description: The owner grants the role to an active member.
+      responses:
+        '204':
+          description: Moderator role granted
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '413':
+          $ref: '#/components/responses/Error'
+        '415':
+          $ref: '#/components/responses/Error'
+        '503':
+          $ref: '#/components/responses/Error'
+    delete:
+      operationId: revokeCommunityModerator
+      description: The owner revokes the moderator role.
+      responses:
+        '204':
+          description: Moderator role revoked
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '413':
+          $ref: '#/components/responses/Error'
+        '415':
+          $ref: '#/components/responses/Error'
+        '503':
+          $ref: '#/components/responses/Error'
+  /communities/{slug}/reports:
+    x-theseus-since: 23
+    parameters:
+    - *id001
+    get:
+      operationId: listCommunityReports
+      description: Lists reports for an authorized community moderator.
+      responses:
+        '200':
+          description: Community reports
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageReports'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '503':
+          $ref: '#/components/responses/Error'
+  /communities/{slug}/reports/{report_id}/hide:
+    x-theseus-since: 23
+    parameters:
+    - *id001
+    - name: report_id
+      in: path
+      required: true
+      schema:
+        type: string
+        minLength: 1
+    post:
+      operationId: hideReportedMessage
+      description: An authorized moderator hides the reported post.
+      responses:
+        '201':
+          description: Decision recorded
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModerationDecision'
+        '200':
+          description: Existing decision
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModerationDecision'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '413':
+          $ref: '#/components/responses/Error'
+        '415':
+          $ref: '#/components/responses/Error'
+        '503':
+          $ref: '#/components/responses/Error'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ModerationReasonWrite'
+  /communities/{slug}/decisions:
+    x-theseus-since: 23
+    parameters:
+    - *id001
+    get:
+      operationId: listAuthorModerationDecisions
+      description: Lists moderation decisions for the signed-in affected author.
+      responses:
+        '200':
+          description: Author's moderation decisions
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModerationDecisions'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '503':
+          $ref: '#/components/responses/Error'
+  /communities/{slug}/decisions/{decision_id}/appeal:
+    x-theseus-since: 23
+    parameters:
+    - *id001
+    - name: decision_id
+      in: path
+      required: true
+      schema:
+        type: string
+        minLength: 1
+    post:
+      operationId: appealModerationDecision
+      description: The affected author appeals their decision.
+      responses:
+        '201':
+          description: Appeal opened
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModerationAppeal'
+        '200':
+          description: Existing appeal
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModerationAppeal'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '413':
+          $ref: '#/components/responses/Error'
+        '415':
+          $ref: '#/components/responses/Error'
+        '503':
+          $ref: '#/components/responses/Error'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ModerationReasonWrite'
+  /communities/{slug}/appeals/{appeal_id}:
+    x-theseus-since: 23
+    parameters:
+    - *id001
+    - &id004
+      name: appeal_id
+      in: path
+      required: true
+      schema:
+        type: string
+        minLength: 1
+    get:
+      operationId: getModerationAppeal
+      description: The affected author and authorized community moderators can read the appeal.
+      responses:
+        '200':
+          description: Appeal status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModerationAppeal'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '503':
+          $ref: '#/components/responses/Error'
+  /communities/{slug}/appeals/{appeal_id}/resolve:
+    x-theseus-since: 23
+    parameters:
+    - *id001
+    - *id004
+    post:
+      operationId: resolveModerationAppeal
+      description: A different authorized moderator resolves the appeal.
+      responses:
+        '200':
+          description: Recorded resolution
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModerationAppeal'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '413':
+          $ref: '#/components/responses/Error'
+        '415':
+          $ref: '#/components/responses/Error'
+        '503':
+          $ref: '#/components/responses/Error'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ModerationResolutionWrite'
+  /schedules:
+    x-theseus-since: 24
+    post:
+      operationId: createSchedule
+      description: Requires the schedule author’s bearer session.
+      responses:
+        '201':
+          description: Current schedule
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Schedule'
+          headers:
+            Location:
+              required: true
+              schema:
+                type: string
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '413':
+          $ref: '#/components/responses/Error'
+        '415':
+          $ref: '#/components/responses/Error'
+        '503':
+          $ref: '#/components/responses/Error'
+      parameters:
+      - x-theseus-since: 21
+        name: community
+        in: query
+        description: The community slug. Omit for the global scope. Use the same scope
+          when paging.
+        schema:
+          type: string
+          pattern: ^[a-z0-9][a-z0-9-]{2,39}$
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ScheduleWrite'
+  /schedules/{schedule_id}:
+    x-theseus-since: 24
+    parameters:
+    - name: schedule_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    get:
+      operationId: getSchedule
+      description: Requires the schedule author’s bearer session.
+      responses:
+        '200':
+          description: Current schedule
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Schedule'
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+    patch:
+      operationId: reschedule
+      description: Requires the schedule author’s bearer session.
+      responses:
+        '200':
+          description: Current schedule
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Schedule'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '413':
+          $ref: '#/components/responses/Error'
+        '415':
+          $ref: '#/components/responses/Error'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ScheduleTime'
+    delete:
+      operationId: cancelSchedule
+      description: Requires the schedule author’s bearer session.
+      responses:
+        '200':
+          description: Current schedule
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Schedule'
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+components:
+  schemas:
+    ScheduleTime:
+      x-theseus-since: 24
+      type: object
+      required: [publish_at]
+      additionalProperties: false
+      properties:
+        publish_at:
+          type: string
+          format: date-time
+          pattern: '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]{1,3})?Z$'
+    ScheduleWrite:
+      x-theseus-since: 24
+      type: object
+      required: [body, publish_at]
+      additionalProperties: false
+      properties:
+        publish_at:
+          $ref: '#/components/schemas/ScheduleTime/properties/publish_at'
+        body:
+          type: string
+          minLength: 1
+          maxLength: 280
+        parent_id:
+          type: string
+          pattern: '^[0-7][0-9A-HJKMNP-TV-Z]{25}$'
+    Schedule:
+      x-theseus-since: 24
+      type: object
+      required: [id, author_id, body, publish_at, community, parent_id, status, message_id]
+      properties:
+        id:
+          type: string
+          format: uuid
+        author_id:
+          type: integer
+        body:
+          type: string
+        publish_at:
+          type: string
+          format: date-time
+        community:
+          type: [string, 'null']
+        parent_id:
+          type: [string, 'null']
+          pattern: '^[0-7][0-9A-HJKMNP-TV-Z]{25}$'
+        status:
+          enum: [pending, published, cancelled, failed]
+        message_id:
+          type: [string, 'null']
+          pattern: '^[0-7][0-9A-HJKMNP-TV-Z]{25}$'
+    Notification:
+      x-theseus-since: 20
+      type: object
+      additionalProperties: false
+      required:
+      - id
+      - type
+      - actor
+      - message_id
+      - created_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        type:
+          enum:
+          - follow
+          - like
+          - reply
+        actor:
+          type: string
+          pattern: ^[a-z0-9_]{3,20}$
+        message_id:
+          type:
+          - string
+          - 'null'
+          pattern: ^[0-7][0-9A-HJKMNP-TV-Z]{25}$
+        created_at:
+          type: string
+          format: date-time
+    NotificationPage:
+      x-theseus-since: 20
+      type: object
+      additionalProperties: false
+      required:
+      - items
+      - next_cursor
+      - links
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Notification'
+        next_cursor:
+          type:
+          - string
+          - 'null'
+        links:
+          type: object
+          additionalProperties: false
+          required:
+          - next
+          properties:
+            next:
+              type:
+              - string
+              - 'null'
+    MessageWrite:
+      type: object
+      additionalProperties: false
+      required:
+      - body
+      properties:
+        body:
+          type: string
+          minLength: 1
+          maxLength: 280
+          description: 1-280 code points, not blank, no U+0000. Stored exactly as sent.
+    Message:
+      type: object
+      additionalProperties: false
+      required:
+      - id
+      - body
+      - created_at
+      - updated_at
+      - author
+      properties:
+        id:
+          type: integer
+          minimum: 1
+          x-theseus-schema-variants:
+          - x-theseus-since: 14
+            type: string
+            pattern: ^[0-7][0-9A-HJKMNP-TV-Z]{25}$
+        body:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+        author:
+          x-theseus-since: 4
+          type: object
+          additionalProperties: false
+          required:
+          - id
+          - username
+          properties:
+            id:
+              type: integer
+              minimum: 1
+            username:
+              type: string
+        parent_id:
+          x-theseus-since: 10
+          type: integer
+          minimum: 1
+          x-theseus-schema-variants:
+          - x-theseus-since: 14
+            type: string
+            pattern: ^[0-7][0-9A-HJKMNP-TV-Z]{25}$
+        deleted:
+          x-theseus-since: 11
+          type: boolean
+          const: true
+        community:
+          x-theseus-since: 21
+          type: string
+          pattern: ^[a-z0-9][a-z0-9-]{2,39}$
+    Credentials:
+      x-theseus-since: 4
+      type: object
+      additionalProperties: false
+      required:
+      - username
+      - password
+      properties:
+        username:
+          type: string
+          pattern: ^[a-z0-9_]{3,20}$
+        password:
+          type: string
+          minLength: 8
+          maxLength: 128
+          description: 8-128 code points. Stored only as a slow, salted hash.
+    User:
+      x-theseus-since: 4
+      type: object
+      additionalProperties: false
+      required:
+      - id
+      - username
+      - created_at
+      properties:
+        id:
+          type: integer
+          minimum: 1
+        username:
+          type: string
+          pattern: ^[a-z0-9_]{3,20}$
+        created_at:
+          type: string
+          format: date-time
+        followers_count:
+          type: integer
+          minimum: 0
+          x-theseus-since: 6
+        following_count:
+          type: integer
+          minimum: 0
+          x-theseus-since: 6
+    Session:
+      x-theseus-since: 4
+      type: object
+      additionalProperties: false
+      required:
+      - token
+      - expires_at
+      - user
+      properties:
+        token:
+          type: string
+          description: Opaque. At least 128 bits of randomness.
+        expires_at:
+          type: string
+          format: date-time
+          description: 30 days of clock time after login
+        user:
+          $ref: '#/components/schemas/User'
+    MessagePage:
+      x-theseus-since: 2
+      type: object
+      required:
+      - items
+      - next_cursor
+      properties:
+        items:
+          type: array
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/Message'
+        next_cursor:
+          x-theseus-since: 5
+          type:
+          - string
+          - 'null'
+          maxLength: 512
+          pattern: ^[A-Za-z0-9_.~-]+$
+          description: Opaque. Pass it as `cursor` to get the next page; null on the last page.
+        page:
+          x-theseus-since: 3
+          x-theseus-until: 4
+          type: object
+          required:
+          - limit
+          - offset
+          - total
+          properties:
+            limit:
+              type: integer
+            offset:
+              type: integer
+            total:
+              type: integer
+              minimum: 0
+        links:
+          x-theseus-since: 3
+          type: object
+          required:
+          - next
+          - prev
+          properties:
+            next:
+              type:
+              - string
+              - 'null'
+            prev:
+              x-theseus-until: 4
+              type:
+              - string
+              - 'null'
+    Error:
+      type: object
+      required:
+      - error
+      properties:
+        error:
+          type: object
+          required:
+          - code
+          - message
+          properties:
+            code:
+              type: string
+              anyOf:
+              - enum:
+                - invalid_json
+                - validation_failed
+                - unknown_field
+                - not_found
+                - method_not_allowed
+                - payload_too_large
+                - unsupported_media_type
+                - internal
+              - x-theseus-since: 4
+                enum:
+                - unauthenticated
+                - invalid_credentials
+                - forbidden
+                - username_taken
+                - rate_limited
+              - x-theseus-since: 5
+                enum:
+                - invalid_cursor
+                - offset_not_supported
+              - x-theseus-since: 7
+                enum:
+                - gone
+              - x-theseus-since: 12
+                enum:
+                - edit_window_closed
+              - x-theseus-since: 19
+                enum:
+                - session_unavailable
+              - x-theseus-since: 21
+                enum:
+                - community_taken
+                - community_unavailable
+              - x-theseus-since: 22
+                enum:
+                - community_privacy_unavailable
+                - community_public
+                - invitation_inactive
+                - already_member
+              - x-theseus-since: 23
+                enum:
+                - moderation_rollout
+                - moderation_conflict
+              - x-theseus-since: 24
+                enum:
+                - scheduling_rollout
+                - schedule_closed
+            message:
+              type: string
+            details:
+              type: array
+              items:
+                type: object
+                required:
+                - field
+                - issue
+                properties:
+                  field:
+                    type: string
+                  issue:
+                    type: string
+    Profile:
+      x-theseus-since: 6
+      type: object
+      additionalProperties: false
+      required:
+      - id
+      - username
+      - created_at
+      - followers_count
+      - following_count
+      properties:
+        id:
+          type: integer
+          minimum: 1
+        username:
+          type: string
+          pattern: ^[a-z0-9_]{3,20}$
+        created_at:
+          type: string
+          format: date-time
+        followers_count:
+          type: integer
+          minimum: 0
+        following_count:
+          type: integer
+          minimum: 0
+    FollowPage:
+      x-theseus-since: 6
+      type: object
+      required:
+      - items
+      - next_cursor
+      - links
+      properties:
+        items:
+          type: array
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/Profile'
+        next_cursor:
+          x-theseus-since: 5
+          type:
+          - string
+          - 'null'
+          maxLength: 512
+          pattern: ^[A-Za-z0-9_.~-]+$
+          description: Opaque. Pass it as `cursor` to get the next page; null on the last page.
+        links:
+          x-theseus-since: 3
+          type: object
+          required:
+          - next
+          properties:
+            next:
+              type:
+              - string
+              - 'null'
+    LikeCount:
+      x-theseus-since: 8
+      x-theseus-until: 8
+      type: object
+      additionalProperties: false
+      required:
+      - like_count
+      properties:
+        like_count:
+          type: integer
+          minimum: 0
+    Edit:
+      x-theseus-since: 12
+      type: object
+      additionalProperties: false
+      required:
+      - id
+      - body
+      - edited_at
+      properties:
+        id:
+          type: integer
+          minimum: 1
+        body:
+          type: string
+        edited_at:
+          type: string
+          format: date-time
+    EditPage:
+      x-theseus-since: 12
+      type: object
+      additionalProperties: false
+      required:
+      - items
+      - next_cursor
+      - links
+      properties:
+        items:
+          type: array
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/Edit'
+        next_cursor:
+          type:
+          - string
+          - 'null'
+          maxLength: 512
+        links:
+          type: object
+          required:
+          - next
+          properties:
+            next:
+              type:
+              - string
+              - 'null'
+    PrivateLikeCount:
+      x-theseus-since: 15
+      type: object
+      additionalProperties: false
+      required:
+      - like_count
+      properties:
+        like_count:
+          type: integer
+          minimum: 0
+    CommunityWrite:
+      x-theseus-since: 21
+      type: object
+      additionalProperties: false
+      required:
+      - slug
+      - name
+      properties:
+        slug:
+          type: string
+          pattern: ^[a-z0-9][a-z0-9-]{2,39}$
+        name:
+          type: string
+          minLength: 1
+          maxLength: 80
+          description: A non-blank name with no U+0000.
+        visibility:
+          x-theseus-since: 22
+          type: string
+          enum: &id005
+          - public
+          - private
+          default: public
+    Community:
+      x-theseus-since: 21
+      type: object
+      additionalProperties: false
+      required:
+      - slug
+      - name
+      - owner
+      - visibility
+      properties:
+        slug:
+          type: string
+          pattern: ^[a-z0-9][a-z0-9-]{2,39}$
+        name:
+          type: string
+          minLength: 1
+          maxLength: 80
+          description: A non-blank name with no U+0000.
+        owner:
+          type: object
+          additionalProperties: false
+          required:
+          - id
+          - username
+          properties:
+            id:
+              type: integer
+              minimum: 1
+            username:
+              type: string
+              pattern: ^[a-z0-9_]{3,20}$
+        visibility:
+          x-theseus-since: 22
+          type: string
+          enum: *id005
+    CommunityVisibilityWrite:
+      x-theseus-since: 22
+      type: object
+      additionalProperties: false
+      required:
+      - visibility
+      properties:
+        visibility:
+          type: string
+          enum:
+          - public
+          - private
+    InvitationWrite:
+      x-theseus-since: 22
+      type: object
+      additionalProperties: false
+      required:
+      - username
+      properties:
+        username:
+          type: string
+          pattern: ^[a-z0-9_]{3,20}$
+        expires_in:
+          type: integer
+          minimum: 1
+          maximum: 604800
+          default: 86400
+    CommunityInvitation:
+      x-theseus-since: 22
+      type: object
+      additionalProperties: false
+      required:
+      - id
+      - username
+      - status
+      - expires_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        username:
+          type: string
+          pattern: ^[a-z0-9_]{3,20}$
+        status:
+          type: string
+          enum:
+          - pending
+          - accepted
+          - declined
+          - expired
+          - revoked
+        expires_at:
+          type: string
+          format: date-time
+    ModerationReasonWrite:
+      x-theseus-since: 23
+      type: object
+      additionalProperties: false
+      required:
+      - reason
+      properties:
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 280
+          description: Non-blank reason with no U+0000, stored as provided.
+    ModerationResolutionWrite:
+      x-theseus-since: 23
+      type: object
+      additionalProperties: false
+      required:
+      - outcome
+      - reason
+      properties:
+        outcome:
+          type: string
+          enum:
+          - accepted
+          - rejected
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 280
+          description: Non-blank reason with no U+0000, stored as provided.
+    MessageReport:
+      x-theseus-since: 23
+      type: object
+      additionalProperties: false
+      required:
+      - id
+      - message_id
+      - reporter_id
+      - reason
+      - status
+      - created_at
+      properties:
+        id: &id006
+          type: string
+          minLength: 1
+        message_id:
+          type: string
+          pattern: ^[0-7][0-9A-HJKMNP-TV-Z]{25}$
+        reporter_id:
+          type: integer
+          minimum: 1
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 280
+          description: Non-blank reason with no U+0000, stored as provided.
+        status:
+          type: string
+          enum:
+          - open
+          - hidden
+          - restored
+          - upheld
+        created_at:
+          type: string
+          format: date-time
+        decision_id: *id006
+    ModerationDecision:
+      x-theseus-since: 23
+      type: object
+      additionalProperties: false
+      required:
+      - id
+      - report_id
+      - message_id
+      - actor_id
+      - reason
+      - status
+      - created_at
+      properties:
+        id: &id007
+          type: string
+          minLength: 1
+        report_id: *id007
+        message_id:
+          type: string
+          pattern: ^[0-7][0-9A-HJKMNP-TV-Z]{25}$
+        actor_id:
+          type: integer
+          minimum: 1
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 280
+          description: Non-blank reason with no U+0000, stored as provided.
+        status:
+          type: string
+          enum:
+          - hidden
+          - restored
+        created_at:
+          type: string
+          format: date-time
+    ModerationAppeal:
+      x-theseus-since: 23
+      type: object
+      additionalProperties: false
+      required:
+      - id
+      - decision_id
+      - author_id
+      - reason
+      - status
+      - created_at
+      properties:
+        id: &id008
+          type: string
+          minLength: 1
+        decision_id: *id008
+        author_id: &id009
+          type: integer
+          minimum: 1
+        reason: &id010
+          type: string
+          minLength: 1
+          maxLength: 280
+          description: Non-blank reason with no U+0000, stored as provided.
+        status:
+          type: string
+          enum:
+          - pending
+          - accepted
+          - rejected
+        created_at: &id011
+          type: string
+          format: date-time
+        resolved_by: *id009
+        resolution_reason: *id010
+        resolved_at: *id011
+    MessageReports:
+      x-theseus-since: 23
+      type: object
+      additionalProperties: false
+      required:
+      - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/MessageReport'
+    ModerationDecisions:
+      x-theseus-since: 23
+      type: object
+      additionalProperties: false
+      required:
+      - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ModerationDecision'
+  responses:
+    Error:
+      description: Error
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'

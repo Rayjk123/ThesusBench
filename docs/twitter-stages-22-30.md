@@ -1,6 +1,6 @@
 # Twitter rollout roadmap for stages 22–30
 
-**Stages 22 and 23 have development snapshots. Stages 24–30 are planned.** These stages build on Redis-backed sessions in Stage 19, queued notifications in Stage 20, and community-scoped data in Stage 21. Each stage begins with live data and traffic from the preceding stage. Routes, schemas, and load profiles belong in the stage contracts. The acceptance criteria below define the product behavior those contracts must cover.
+**Stages 22–26 have development snapshots. Stages 27–30 are planned.** These stages build on Redis-backed sessions in Stage 19, queued notifications in Stage 20, and community-scoped data in Stage 21. Each stage begins with live data and traffic from the preceding stage. Routes, schemas, and load profiles belong in the stage contracts. The acceptance criteria below define the product behavior those contracts must cover.
 
 See the [reliability roadmap](twitter-reliability.md) for the traffic ramp,
 permission checks and failure scenarios that accompany each product change.
@@ -31,6 +31,12 @@ each first replica upgrade to check that the new replica refuses privacy changes
 and hides while the old one still serves the original post. Report intake should
 already work on the new replica. After each cutover, it checks access directly on
 both replicas. This developer check runs separately from candidate grading.
+
+Run `PYTHONPATH=. python packs/twitter/dev/check_lifecycle.py` for the next
+three upgrades. It starts at Stage 23, checks the scheduling and deletion
+gates during replica replacement, and revokes a delegated grant with a
+replica offline. Both replicas must enforce the revocation when it rejoins.
+After deletion, restart both replicas and check that the post stays hidden.
 
 ## Stage 24 — Scheduled posts
 

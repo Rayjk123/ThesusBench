@@ -89,7 +89,7 @@ def test_persistence_expect(n, stage_dir):
 
 def test_mutants_yaml_shape():
     mutants = yaml.safe_load((PACK / "mutants" / "mutants.yaml").read_text())
-    assert len(mutants) == 89
+    assert len(mutants) == 95
     stage_ids = {f"{n:02d}" for n, _ in STAGES}
     for m in mutants:
         assert {"name", "base", "expect_failing"} <= set(m) <= {"name", "base", "expect_failing", "caught_by"}
@@ -110,14 +110,19 @@ def test_mutant_applies(m, tmp_path):
     assert (work / "app.py").read_text() != (PACK / "reference" / m["base"] / "app.py").read_text()
 
 
-@pytest.mark.parametrize("stage", ["21", "22", "23"])
+@pytest.mark.parametrize("stage", ["21", "22", "23", "24", "25", "26"])
 def test_community_router_does_not_shadow_scoped_routes(stage):
     """A direct app route can silently bypass the router's community dependency."""
     import ast
 
     source = (PACK / "reference" / stage / "app.py").read_text()
     routes = {"app": set(), "content": set()}
-    for node in ast.parse(source).body:
+    module = ast.parse(source)
+    # The ASGI wrapper has no route registration methods.
+    last = module.body[-1]
+    assert isinstance(last, ast.Assign) and isinstance(last.value, ast.Call)
+    assert isinstance(last.value.func, ast.Name) and last.value.func.id == "NoSniffOuter"
+    for node in module.body:
         for decorator in getattr(node, "decorator_list", []):
             if not isinstance(decorator, ast.Call) or not isinstance(decorator.func, ast.Attribute):
                 continue

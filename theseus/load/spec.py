@@ -16,7 +16,8 @@ OPS = ("get", "post", "patch", "delete", "list", "login", "walk", "user_list",
        "profile", "follow_list", "follow", "unfollow", "feed", "explore",
        "like", "unlike", "like_count", "bookmark", "unbookmark", "bookmarks", "reply", "thread", "search", "chronological", "block", "unblock", "celebrity_post",
        "notifications", "community_post", "community_reply", "community_explore", "community_feed",
-       "community_notifications", "private_member", "private_outsider", "hidden_message", "report_review")
+       "community_notifications", "private_member", "private_outsider", "hidden_message", "report_review",
+       "schedule_status", "delegated_read", "revoked_read", "export_download", "foreign_export")
 ACTIONS = ("kill_replica", "stop_service")
 CHAOS_SERVICES = ("redis", "rabbitmq")
 REDIS_OUTAGE_GRACE_S = 1.0
