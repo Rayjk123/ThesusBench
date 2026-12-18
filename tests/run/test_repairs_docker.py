@@ -14,7 +14,7 @@ from theseus.orchestrator.steps import Steps
 
 @pytest.mark.docker
 @pytest.mark.skipif(os.environ.get("THESEUS_DOCKER_TESTS") != "1", reason="needs Docker")
-def test_repair_after_live_rollout():
+def test_repair_after_live_rollout(record_verdicts):
     submitted = []
 
     class Candidate(Steps):
@@ -38,6 +38,7 @@ def test_repair_after_live_rollout():
                        retries=2, no_load=True, no_seed=True)
     trial = Orchestrator(config, steps=Candidate())
     meta = trial.run()
+    record_verdicts(trial.dir)
     assert submitted == [1, 2, 2]
     assert (meta["first_attempt_horizon"], meta["horizon"], meta["retries_used"]) == (1, 2, 1)
     assert [a["verdict"] for a in meta["attempts"]["02"]] == ["fail", "pass"]
