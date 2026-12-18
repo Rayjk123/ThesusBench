@@ -5,29 +5,29 @@ import asyncio
 import base64
 import hashlib
 import hmac
-import json
 import http.client
-import threading
-from urllib.parse import urlsplit
+import json
 import logging
 import math
 import os
 import re
 import secrets
+import threading
 import time
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from datetime import datetime, timedelta, timezone
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 from uuid import UUID
 
 import aio_pika
 import httpx
+import orjson
 import redis
 from fastapi import APIRouter, Depends, FastAPI, Request
 from fastapi.responses import Response
 from psycopg_pool import ConnectionPool
-from starlette.concurrency import run_in_threadpool
+from asyncio import to_thread as run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 DATABASE_URL = os.environ.get("DATABASE_URL", "postgresql://app:app@postgres:5432/app")
@@ -916,7 +916,7 @@ def require_membership(conn, uid: int, visibility: str | None = None) -> None:
 
 
 def json_response(payload, status: int = 200, headers: dict | None = None) -> Response:
-    body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    body = orjson.dumps(payload)
     return Response(body, status_code=status, headers=headers,
                     media_type="application/json; charset=utf-8")
 
@@ -1311,6 +1311,8 @@ class NoSniffOuter:
 
     def __init__(self, inner):
         self.inner = inner
+        # Bound concurrent handlers on a one-core replica during failover.
+        self.slots = asyncio.Semaphore(8)
 
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
@@ -1326,7 +1328,10 @@ class NoSniffOuter:
                 message = {**message, "headers": headers}
             await send(message)
 
-        return await self.inner(scope, receive, send_wrapper)
+        if scope["path"] == "/healthz":
+            return await self.inner(scope, receive, send_wrapper)
+        async with self.slots:
+            return await self.inner(scope, receive, send_wrapper)
 
 
 # ---------------------------------------------------------------------------
