@@ -583,15 +583,15 @@ def _reject_constant(name: str):
 
 async def read_json_object(request: Request, *, allow_empty: bool = False) -> dict:
     """Size, content type and JSON checks shared by POST and PATCH."""
-    length = request.headers.get("content-length")
-    if length is not None and length.isdigit() and int(length) > MAX_REQUEST_BYTES:
-        raise ApiError(413, "payload_too_large", "request body is over 64 KB")
+    # Drain the proxy-buffered upload before replying. Closing a socket with
+    # unread bytes can reset the connection and turn the 413 into a gateway 502.
     chunks, size = [], 0
     async for chunk in request.stream():
         size += len(chunk)
-        if size > MAX_REQUEST_BYTES:
-            raise ApiError(413, "payload_too_large", "request body is over 64 KB")
-        chunks.append(chunk)
+        if size <= MAX_REQUEST_BYTES:
+            chunks.append(chunk)
+    if size > MAX_REQUEST_BYTES:
+        raise ApiError(413, "payload_too_large", "request body is over 64 KB")
     raw = b"".join(chunks)
     if allow_empty and not raw:
         return {}
