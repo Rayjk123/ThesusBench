@@ -97,6 +97,15 @@ export function setup() {
 
 
   // Matched viewers follow the same celebrity and two ordinary authors.
+  const ordinary = [];
+  for (const prefix of ['one', 'two']) {
+    const account = {username: prefix + '_' + Date.now(), password: credentials.password};
+    if (http.post(base + '/users', JSON.stringify(account), params).status !== 201)
+      throw new Error('could not create ordinary author');
+    const t = http.post(base + '/sessions', JSON.stringify(account), params).json('token');
+    ordinary.push({u: account.username, t});
+  }
+  const authors = [users[0], ...ordinary];
   const viewers = {};
   for (const group of ['ctl', 'exp']) {
     const account = {username: group + '_' + Date.now(), password: credentials.password};
@@ -104,16 +113,16 @@ export function setup() {
       throw new Error('could not create matched viewer');
     const t = http.post(base + '/sessions', JSON.stringify(account), params).json('token');
     viewers[group] = {t};
-    for (const u of users.slice(0, 3)) {
+    for (const u of authors) {
       if (http.put(base + '/users/' + u.u + '/follow', null, {
         headers: {Authorization: 'Bearer ' + t},
       }).status !== 204) throw new Error('could not match follow graph');
     }
   }
-  const smallAuthors = users.slice(1, 3).map(u => u.u);
-  for (const u of users.slice(0, 3)) {
+  const smallAuthors = ordinary.map(u => u.u);
+  for (const u of authors) {
     const count = http.get(base + '/users/' + u.u).json('followers_count');
-    if (!(u === users[0] ? count > 1000 : count <= 1000)) throw new Error('unexpected author size');
+    if (!(u.u === users[0].u ? count > 1000 : count <= 1000)) throw new Error('unexpected author size for ' + u.u + ': ' + count);
   }
   const probe = create('/messages', {body: 'Delivery ' + slug}, users[0]);
   const until = Date.now() + 5000;
@@ -142,7 +151,7 @@ export function setup() {
   }
   const start = Date.now();
   console.log(JSON.stringify({ev: "start", t: Date.now()}));
-  return {viewers, smallAuthors, schedules, start, active, revoked, slugPrivate: closed, owner, download, username: credentials.username, users, ids, hiddenPath, privatePath, secret, ownId: authored.json('id'), slug, rootId: root.json('id')};
+  return {viewers, ordinary, smallAuthors, schedules, start, active, revoked, slugPrivate: closed, owner, download, username: credentials.username, users, ids, hiddenPath, privatePath, secret, ownId: authored.json('id'), slug, rootId: root.json('id')};
 }
 
 function read(name, path, user) {
@@ -281,7 +290,7 @@ const custom = {
       ok: Number(Boolean(valid)), entries: page.length, small}));
   },
   post(data) {
-    ops.post({users: data.users.slice(1, 3)});
+    ops.post({users: data.ordinary});
   },
   explore() {
     read('explore', '/explore');

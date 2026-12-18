@@ -6,6 +6,9 @@ import base64
 import hashlib
 import hmac
 import json
+import http.client
+import threading
+from urllib.parse import urlsplit
 import logging
 import math
 import os
@@ -616,7 +619,7 @@ def migration_5(conn) -> None:
 
 
 pool: ConnectionPool | None = None
-clock_client: httpx.Client | None = None
+clock_connections = threading.local()
 cursor_key: bytes | None = None
 
 
@@ -846,11 +849,10 @@ async def notification_worker(stop: asyncio.Event) -> None:
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    global pool, clock_client, session_store, redis_active
+    global pool, session_store, redis_active
     redis_active = False
     pool = ConnectionPool(DATABASE_URL, min_size=1, max_size=20, open=False, timeout=10)
     pool.open(wait=False)
-    clock_client = httpx.Client(base_url=CLOCK_URL, timeout=5)
     session_store = redis.Redis.from_url(REDIS_URL, socket_connect_timeout=0.5, socket_timeout=0.5)
     await run_in_threadpool(wait_for_db)
     await run_in_threadpool(migrate)
@@ -866,7 +868,6 @@ async def lifespan(_app: FastAPI):
         stop.set()
         await asyncio.gather(accounts, worker, notifications, schedules)
         pool.close()
-        clock_client.close()
         session_store.close()
 
 
@@ -983,10 +984,25 @@ def error_response(status: int, code: str, message: str, details: list | None = 
 
 
 def clock_now() -> datetime:
-    assert clock_client is not None
-    r = clock_client.get("/now")
-    r.raise_for_status()
-    return EPOCH + timedelta(milliseconds=int(r.json()["epoch_ms"]))
+    # A worker owns its keep-alive connection. Never cache the virtual time.
+    for attempt in range(2):
+        connection = getattr(clock_connections, "client", None)
+        if connection is None:
+            address = urlsplit(CLOCK_URL)
+            client = http.client.HTTPSConnection if address.scheme == "https" else http.client.HTTPConnection
+            connection = clock_connections.client = client(address.hostname, address.port, timeout=5)
+        try:
+            connection.request("GET", "/now")
+            response = connection.getresponse()
+            data = response.read()
+            if response.status != 200:
+                raise RuntimeError(f"clock unavailable: {response.status}")
+            return EPOCH + timedelta(milliseconds=int(json.loads(data)["epoch_ms"]))
+        except (OSError, http.client.HTTPException):
+            connection.close()
+            clock_connections.client = None
+            if attempt:
+                raise
 
 
 def fmt_ts(dt: datetime) -> str:
@@ -996,7 +1012,9 @@ def fmt_ts(dt: datetime) -> str:
 
 def to_message(row) -> dict:
     mid, body, created_at, updated_at, author_id, author_name, parent_id, deleted_at, public_id, public_parent_id, slug = row
-    message = {"id": public_id, "body": body, "created_at": fmt_ts(created_at), "updated_at": fmt_ts(updated_at),
+    created = fmt_ts(created_at)
+    message = {"id": public_id, "body": body, "created_at": created,
+               "updated_at": created if created_at == updated_at else fmt_ts(updated_at),
                "author": {"id": author_id, "username": author_name}}
     if slug:
         message["community"] = slug
