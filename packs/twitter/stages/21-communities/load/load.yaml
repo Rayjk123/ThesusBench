@@ -1,5 +1,5 @@
 script: communities.js
-rate: 300
+rate: 348
 duration: 120s
 warmup: 15s
 pool: 0

@@ -1,5 +1,5 @@
 script: reactions.js
-rate: 300
+rate: 312
 duration: 120s
 warmup: 15s
 pool: 0

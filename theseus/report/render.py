@@ -46,9 +46,10 @@ def build(run_dir: Path) -> dict[str, Any]:
                          "failures": [f["id"] for f in v.get("failures", [])][:50]}
         cost = r.get("cost") or {}
         load = r.get("load") or {}
+        measurement = _read(sdir / "load" / "result.json") or {}
         thresholds_met = load.get("thresholds_met")
         if load and "thresholds_met" not in load:
-            thresholds_met = (_read(sdir / "load" / "result.json") or {}).get("thresholds_met")
+            thresholds_met = measurement.get("thresholds_met")
         if not attempts.get(rp.stem):
             for k in ("wall_seconds", "tokens_in", "tokens_out"):
                 totals[k] += cost.get(k) or 0
@@ -57,6 +58,7 @@ def build(run_dir: Path) -> dict[str, Any]:
                 has_usd = True
         stages.append({
             "delivery": r.get("delivery"),
+            "chaos_recovery": (measurement.get("extra") or {}).get("chaos_recovery") or [],
             "stage": n, "verdict": r.get("verdict"), "commit": r.get("commit"), "deploy": r.get("deploy") or {},
             "functional_verdict": r.get("functional_verdict"), "performance_verdict": r.get("performance_verdict"),
             "rollout_traffic": rollout.get("traffic"), "rollout_requests": rollout.get("requests"),
@@ -148,6 +150,17 @@ code{font-size:12px}details{margin:6px 0}
 <td>{% if st.deploy.rollout_error_rate is defined %}{{ "%.4f"|format(st.deploy.rollout_error_rate) }}{% endif %} <span class="muted">traffic: {{ st.rollout_traffic or "–" }}{% if st.rollout_requests %}, {{ st.rollout_requests }} req{% endif %}</span></td></tr>{% endfor %}
 </table></div>
 
+{% for st in r.stages if st.chaos_recovery %}
+<h2>Stage {{ st.stage }} · Fault recovery</h2>
+<div class="wrap"><table>
+<tr><th>Target</th><th>Outcome</th><th>Offline (s)</th><th>Requests while offline</th>
+<th>Restart to healthy (s)</th><th>Restart to successful response (s)</th></tr>
+{% for event in st.chaos_recovery %}<tr>
+<td>{{ event.target }}</td><td>{{ event.status }}</td><td>{{ event.get('outage_s', '–') }}</td>
+<td>{{ event.get('outage_requests', '–') }}</td><td>{{ event.get('health_recovery_s', '–') }}</td>
+<td>{{ event.get('recovery_s', '–') }}</td></tr>{% endfor %}
+</table></div>
+{% endfor %}
 {% for st in r.stages if st.delivery %}
 <h2>Stage {{ st.stage }} · Celebrity delivery</h2>
 <p class="{{ 'pass' if st.delivery.passed else 'fail' }}">{{ st.delivery.timely }} of {{ st.delivery.sampled }}

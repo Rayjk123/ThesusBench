@@ -1,4 +1,4 @@
-<!-- Export of the 'Twitter stages 1–3' tab of the spec doc. The doc is the source of truth. -->
+> Historical design notes. For current load targets and scoring, see the [reliability roadmap](twitter-reliability.md) and the generated tickets.
 
 # Twitter pack: stages 1–3 in detail
 This tab specifies the first three Twitter stages closely enough to build the pack files (ticket.md.tmpl, openapi.yaml, tests, seed). Each stage has four parts:

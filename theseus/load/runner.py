@@ -21,14 +21,14 @@ from theseus.load.api import BackgroundTraffic, LoadResult, TrafficStats
 from theseus.load.chaos import ChaosScheduler, EnvOps
 from theseus.load.k6proc import K6Process, rate_args
 from theseus.load.lostwrites import verify_ids
-from theseus.load.spec import LoadSpec, find_spec
+from theseus.load.spec import REDIS_OUTAGE_GRACE_S, LoadSpec, find_spec
 
 SETUP_BUDGET_S = 300     # k6 setup() (pool creation) may take this long
 BG_MAX_S = 6 * 3600      # background traffic ends by itself after this, in case nobody stops it
 
 
 class LoadRunError(RuntimeError):
-    """The harness could not run the load test (k6 didn't start). Not the app's fault."""
+    """The evaluator could not complete a valid load attempt."""
 
 
 def k6_env(spec: LoadSpec, rate_scale: float = 1.0, duration_s: float | None = None,
@@ -56,20 +56,117 @@ def k6_env(spec: LoadSpec, rate_scale: float = 1.0, duration_s: float | None = N
 # ---------------------------------------------------------------------------
 # Analysis (pure)
 # ---------------------------------------------------------------------------
+def _session_unavailable(row: dict) -> bool:
+    return row.get("authenticated") is True and row.get("s") == 503 and row.get("error_code") == "session_unavailable"
+
+
+def _redis_outage(traffic: list[tuple[float, dict]], start: float, end: float, warmup: float) -> dict:
+    # Requests wholly inside the outage demonstrate fail-closed behavior independently of transition races.
+    core_start = max(warmup, start + REDIS_OUTAGE_GRACE_S)
+    core_end = end - REDIS_OUTAGE_GRACE_S
+    rows = [r for offset, r in traffic if core_start <= offset and offset + r["d"] / 1000.0 < core_end]
+    authenticated = [r for r in rows if r.get("authenticated") is True]
+    anonymous = [r for r in rows if r.get("authenticated") is False]
+    expected = sum(_session_unavailable(r) for r in authenticated)
+    anonymous_ok = sum(bool(r.get("ok")) and 200 <= r.get("s", 0) < 400 for r in anonymous)
+    unclassified = len(rows) - len(authenticated) - len(anonymous)
+    return {"authenticated_requests": len(authenticated), "session_unavailable": expected,
+            "anonymous_requests": len(anonymous), "anonymous_successes": anonymous_ok,
+            "unclassified_requests": unclassified,
+            "met": (len(authenticated) == expected > 0 and len(anonymous) == anonymous_ok > 0
+                    and unclassified == 0)}
+
+
+def recovery_evidence(raw: W.Raw, spec: LoadSpec, events: list[dict]) -> list[dict]:
+    """Pair each planned fault with the observed outage, health and in-scenario workload."""
+    traffic = [(W.offset_s(r, raw.t0_ms), r) for r in raw.records] if raw.t0_ms is not None else []
+    results = []
+    for i, action in enumerate(spec.chaos):
+        planned = asdict(action)
+        ev = events[i] if i < len(events) else {}
+        evidence = {**planned, "status": "missing_injection"}
+        results.append(evidence)
+        if any(ev.get(k) != v for k, v in planned.items() if k != "redis_fail_closed") or ev.get("skipped"):
+            continue
+        if "kill_error" in ev:
+            evidence.update(status="injection_failed", error=ev["kill_error"])
+            continue
+        killed = ev.get("kill_s")
+        stopped = ev.get("kill_done_s")
+        restored = ev.get("start_s")
+        healthy = ev.get("healthy_s")
+        evidence.update(inject_s=killed, outage_confirmed_s=stopped, restore_s=restored, healthy_s=healthy)
+        if "service_healthy_s" in ev:
+            evidence["service_healthy_s"] = ev["service_healthy_s"]
+        if ev.get("interrupted"):
+            evidence["status"] = "interrupted_outage"
+            continue
+        if killed is None or stopped is None or not 0 <= killed <= stopped < spec.duration_s:
+            continue
+        if "restore_error" in ev or restored is None or restored < stopped:
+            evidence.update(status="restore_failed", error=ev.get("restore_error"))
+            continue
+        if action.redis_fail_closed:
+            evidence["redis_outage"] = _redis_outage(traffic, stopped, restored, spec.warmup_s)
+        if "health_error" in ev or healthy is None or healthy < restored:
+            evidence.update(status="unhealthy_after_restore", error=ev.get("health_error"))
+            continue
+        during = sum(max(stopped, spec.warmup_s) <= offset < restored for offset, _ in traffic)
+        evidence.update(outage_s=round(restored - stopped, 3), outage_requests=during,
+                        health_recovery_s=round(healthy - restored, 3))
+        if action.restore_after_s > 0 and not during:
+            evidence["status"] = "outage_without_load"
+            continue
+        end = min((other["kill_s"] for other in events[i + 1:] if "kill_s" in other),
+                  default=spec.duration_s)
+        end = min(end, spec.duration_s)
+        success = min(((offset + r["d"] / 1000.0, offset, r["n"]) for offset, r in traffic
+                       if max(healthy, spec.warmup_s) <= offset < end and r.get("ok")
+                       and 200 <= r.get("s", 0) < 400
+                       and (not action.redis_fail_closed or r.get("authenticated") is True)), default=None)
+        if success is None or success[0] >= end:
+            evidence["status"] = "recovery_without_success"
+            continue
+        completed, began, name = success
+        evidence.update(status="recovered", request=name, request_start_s=round(began, 3),
+                        request_complete_s=round(completed, 3), recovery_s=round(completed - restored, 3))
+    return results
+
+
 def analyse(raw: W.Raw, spec: LoadSpec, chaos_events: list[dict], chaos_on: bool) -> dict:
     intervals = W.chaos_intervals(chaos_events) if chaos_on else []
     steady_r, chaos_r, warm_r = W.split(raw, spec.warmup_s, intervals, end_s=spec.duration_s)
+    recovery = recovery_evidence(raw, spec, chaos_events) if chaos_on and spec.chaos else []
+    # A correct 503 may already arrive while stop is in flight and continue
+    # until Redis is ready. Keep the separate, strict confirmed-offline check.
+    redis_intervals = [(e["inject_s"], e.get("service_healthy_s", e["restore_s"]))
+                       for e in recovery if "redis_outage" in e]
+    chaos_for_stats = chaos_r
+    if redis_intervals:
+        chaos_for_stats = [r | {"ok": 1} if _session_unavailable(r) and
+                           W.in_any(W.offset_s(r, raw.t0_ms), redis_intervals) else r for r in chaos_r]
     chaos_len = W.covered_s(spec.warmup_s, spec.duration_s, intervals)
     steady_len = spec.duration_s - spec.warmup_s - chaos_len
     tol = spec.rate * 1.0          # one second of requests: window-edge jitter
     steady = W.window_stats(steady_r, spec.p95_of, expected=spec.rate * steady_len, tolerance=tol)
-    chaos = W.window_stats(chaos_r, spec.p95_of, expected=spec.rate * chaos_len, tolerance=tol) if intervals else None
+    chaos = (W.window_stats(chaos_for_stats, spec.p95_of, expected=spec.rate * chaos_len, tolerance=tol)
+             if intervals else None)
     checks = W.evaluate(steady, chaos, spec.p95_ms, spec.error_rate,
                         spec.chaos_error_rate if chaos is not None else None, spec.p95_by_name)
     if not any(r.get("ok") for r in steady_r):
         checks.append(W.Check("steady_successful_requests", None, 1, False, False))
     if chaos_len > 0 and not any(r.get("ok") for r in chaos_r):
         checks.append(W.Check("chaos_successful_requests", None, 1, False, False))
+    for i, event in enumerate(recovery, start=1):
+        met = event["status"] == "recovered"
+        name = f"chaos_recovered[{i}:{event['target']}]"
+        checks.append(W.Check(name, 0 if met else None, 1, met, False))
+        if event["redis_fail_closed"]:
+            met = event.get("redis_outage", {}).get("met", False)
+            checks.append(W.Check(f"redis_fail_closed[{i}]", 0 if met else None, 1, met, False))
+    if recovery and spec.chaos_recovery_s is not None:
+        observed = max(e["recovery_s"] for e in recovery) if all("recovery_s" in e for e in recovery) else None
+        checks.append(W.check("chaos_recovery_s", observed, spec.chaos_recovery_s))
     return {
         "windows": {
             "warmup": {"requests": len(warm_r), "until_s": spec.warmup_s},
@@ -78,6 +175,7 @@ def analyse(raw: W.Raw, spec: LoadSpec, chaos_events: list[dict], chaos_on: bool
             "chaos_intervals_s": [[round(a, 3), round(b, 3)] for a, b in intervals],
         },
         "checks": [c.as_dict() for c in checks],
+        "chaos_recovery": recovery,
         "thresholds_met": W.all_met(checks),
         "near_miss": W.needs_rerun(checks),
         "badness": list(W.badness(checks)),
@@ -138,7 +236,7 @@ def _docker_kill_offsets(events: list[dict], kills: list[tuple[str, int]], t0_ms
         return
     used = set()
     for ev in events:
-        if "kill_s" not in ev:
+        if ev.get("action", "kill_replica") != "kill_replica" or "kill_s" not in ev:
             continue
         for i, (target, ns) in enumerate(kills):
             if i in used or target != ev["target"]:
@@ -159,10 +257,12 @@ def run_attempt(stack: str, spec: LoadSpec, out: Path, chaos_on: bool, ops: EnvO
     proc = K6Process(stack, spec.dir, spec.script, out, k6_env(spec), name_hint="k6")
     sched = watcher = None
     if chaos_on and spec.chaos:
-        try:
-            watcher = KillWatcher(stack, sorted({c.target for c in spec.chaos}))
-        except Exception:  # noqa: BLE001 - timing evidence only
-            watcher = None
+        targets = sorted({c.target for c in spec.chaos if c.action == "kill_replica"})
+        if targets:
+            try:
+                watcher = KillWatcher(stack, targets)
+            except Exception:  # noqa: BLE001 - timing evidence only
+                watcher = None
         sched = ChaosScheduler(stack, spec.chaos, proc.started, lambda: proc.started_mono, ops=ops)
         sched.start()
     try:
@@ -170,19 +270,16 @@ def run_attempt(stack: str, spec: LoadSpec, out: Path, chaos_on: bool, ops: EnvO
     finally:
         if sched is not None:
             sched.cancel()
-            sched.join(timeout=300)
+            sched.join()
         if watcher is not None:
             watcher.close()
     events = sched.events if sched else []
     raw = W.parse_lines(proc.raw_path.read_text().splitlines())
-    if raw.t0_ms is None:
-        tail = proc.log_path.read_text()[-2000:] if proc.log_path.exists() else ""
-        raise LoadRunError(f"k6 did not start (rc={rc}) for {stack}:\n{tail}")
     if watcher is not None:
         _docker_kill_offsets(events, watcher.kills, raw.t0_ms)
-    (out / "chaos.json").write_text(json.dumps({"events": events, "error": sched.error if sched else None}, indent=1))
-
     a = analyse(raw, spec, events, chaos_on)
+    (out / "chaos.json").write_text(json.dumps({"events": events, "recovery": a["chaos_recovery"],
+                                                "error": sched.error if sched else None}, indent=1))
     a["k6_rc"] = rc
     a["chaos_events"] = events
     a["pool"] = {"created": sum(1 for r in raw.pool if r.get("ok")), "wanted": spec.pool}
@@ -190,12 +287,27 @@ def run_attempt(stack: str, spec: LoadSpec, out: Path, chaos_on: bool, ops: EnvO
     foreign = W.foreign_ids(raw)
     a["foreign_ids"] = {"count": len(foreign), "sample": foreign[:10]}
     a["dropped_iterations"] = _dropped(out / "summary.json")
-    a["lost_writes"] = verify_ids(
-        W.lost_write_candidates(raw) if spec.lost_writes else [],
-        lambda: ops.wait_healthy(stack, 180),
-        lambda: env.endpoints(stack)["lb"],
-    )
+    invalid_fault = next((e for e in a["chaos_recovery"] if e["status"] in
+                          ("missing_injection", "injection_failed", "interrupted_outage", "restore_failed")), None)
+    error = None
+    if raw.t0_ms is None:
+        tail = proc.log_path.read_text()[-2000:] if proc.log_path.exists() else ""
+        error = f"k6 did not start (rc={rc}) for {stack}:\n{tail}"
+    elif invalid_fault is not None:
+        fault = invalid_fault
+        error = (f"chaos {fault['action']} {fault['target']} at {fault['at_s']:g}s: "
+                 f"{fault['status']} (see {out / 'chaos.json'})")
+    if error is not None:
+        a["evaluator_error"] = error
+    else:
+        a["lost_writes"] = verify_ids(
+            W.lost_write_candidates(raw) if spec.lost_writes else [],
+            lambda: ops.wait_healthy(stack, 180),
+            lambda: env.endpoints(stack)["lb"],
+        )
     (out / "attempt.json").write_text(json.dumps({k: v for k, v in a.items() if not k.startswith("_")}, indent=1))
+    if error is not None:
+        raise LoadRunError(error)
     return a
 
 
@@ -240,12 +352,14 @@ def run(stack: str, stage_dir: Path, out_dir: Path, chaos: bool = True,
             "windows": best["windows"],
             "lost_writes": verification,
             "chaos_events": best.get("chaos_events", []),
+            "chaos_recovery": best.get("chaos_recovery", []),
             "dropped_iterations": best.get("dropped_iterations"),
             "foreign_ids": sum(a.get("foreign_ids", {}).get("count", 0) for a in attempts),
             "attempts": [{"thresholds_met": a["thresholds_met"], "checks": a["checks"]} for a in attempts],
             "spec": {"rate": spec.rate, "duration_s": spec.duration_s, "warmup_s": spec.warmup_s,
                      "mix": spec.mix, "p95_of": spec.p95_of, "p95_by_name": spec.p95_by_name,
-                     "tokens": spec.tokens, "chaos": [asdict(c) for c in spec.chaos] if chaos else []},
+                     "tokens": spec.tokens, "chaos": [asdict(c) for c in spec.chaos] if chaos else [],
+                     "chaos_recovery_s": spec.chaos_recovery_s if chaos else None},
         },
     )
     (out_dir / "result.json").write_text(json.dumps(

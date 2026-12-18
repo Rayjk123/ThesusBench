@@ -362,6 +362,9 @@ class TheseusHooks:
         info = item.stash.get(INFO_KEY, None)
         if info is None:
             return
+        if info.suite == "security" and rep.passed and rep.when != "call":
+            # A passing fixture phase cannot substitute for a security test result.
+            return
         rec: dict[str, Any] = {
             "id": info.id,
             "suite": item.stash.get(SUITE_KEY, None) or info.suite,
@@ -412,8 +415,10 @@ class TheseusHooks:
             return
         if not s.grading:
             return
-        errors = list(dict.fromkeys(s.errors))
         tests = res.merge_records(s.records)
+        errors = list(dict.fromkeys(s.errors))
+        if not s.config.option.collectonly:
+            errors.extend(res.security_evidence_errors(s.selected, tests))
         rec_path = s.config.getoption("theseus_records")
         if rec_path:
             Path(rec_path).parent.mkdir(parents=True, exist_ok=True)
@@ -438,6 +443,7 @@ class TheseusHooks:
                 deploy={"clean": s.config.getoption("theseus_deploy_clean")},
                 errors=errors,
                 existing=res.load_existing(Path(out_dir), s.stage),
+                selected=() if s.config.option.collectonly else s.selected,
             )
             res.write(doc, Path(out_dir), tests, errors)
 

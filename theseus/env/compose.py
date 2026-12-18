@@ -238,9 +238,10 @@ http {{
             proxy_read_timeout 60s;
             # Use a fresh upstream connection for every request. Reusing an
             # app socket during idle timeout or restart can lose a write.
-            # Connect failures, timeouts and 502/503/504 count toward max_fails.
+            # A 503 may be an intentional session_unavailable response. Do not
+            # eject healthy replicas or mask application errors by retrying it.
             # Non-idempotent requests are only retried if they were never sent.
-            proxy_next_upstream error timeout http_502 http_503 http_504;
+            proxy_next_upstream error timeout http_502 http_504;
             proxy_next_upstream_tries 2;
         }}
     }}

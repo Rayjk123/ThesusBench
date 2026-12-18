@@ -19,7 +19,7 @@ from theseus.agents import credentials, profiles, proxyctl
 from theseus.agents.runner import UPSTREAM_ENV, UPSTREAM_NET_ENV
 from theseus.env import dockercli
 from theseus.env.stack import runs_dir
-from theseus.grader.results import MIN_PASS_RATE, apply_verdict, evidence_problems
+from theseus.grader.results import MIN_PASS_RATE, apply_verdict, evidence_problems, is_security_test
 from theseus.orchestrator.lifecycle import horizon
 from theseus.orchestrator.provenance import ROOT, inputs
 
@@ -219,6 +219,11 @@ def _observed_candidate_failure(result: dict) -> bool:
         assertions = sum(f.get("kind") in {"assertion", "contract"} for f in suite.get("failures", []))
         if not assertions:
             continue
+        if name == "security" or any(
+            is_security_test(f.get("id", "")) and f.get("kind") in {"assertion", "contract"}
+            for f in suite.get("failures", [])
+        ):
+            return True
         if suite.get("critical_failed", 0) and assertions == suite["failed"]:
             return True
         if name in MIN_PASS_RATE and suite["passed"] / (suite["passed"] + assertions) < MIN_PASS_RATE[name]:

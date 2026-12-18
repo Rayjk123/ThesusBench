@@ -1,5 +1,5 @@
 script: celebrity.js
-rate: 300
+rate: 342
 duration: 120s
 warmup: 15s
 pool: 0
@@ -9,3 +9,12 @@ thresholds:
   p95_by_name: {feed: 50, chronological: 50, celebrity_post: 200}
   error_rate: 0.001
 lost_writes: check
+chaos:
+  - at: 50s
+    action: stop_service
+    target: redis
+    restore_after: 15s
+    redis_fail_closed: true
+thresholds_during_chaos:
+  error_rate: 0.01
+  recovery_s: 15s

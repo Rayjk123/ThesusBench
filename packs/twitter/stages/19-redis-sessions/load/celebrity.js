@@ -1,6 +1,6 @@
 import http from 'k6/http';
 import crypto from 'k6/crypto';
-import { options as opts, iterate, ops } from '/lib/theseus.js';
+import { options as opts, iterate } from '/lib/theseus.js';
 
 export const options = opts();
 const base = __ENV.TARGET || 'http://lb:8080';
@@ -16,7 +16,9 @@ export function setup() {
       headers: {'Content-Type': 'application/json'}, tags: {name: 'seed_login'},
     });
     if (res.status !== 201) throw new Error('could not sign in seeded user ' + username + ': ' + res.status);
-    users.push({u: username, t: res.json('token')});
+    const token = res.json('token');
+    if (typeof token !== 'string' || !token) throw new Error('seeded session has no token for ' + username);
+    users.push({u: username, t: token});
   }
   const authored = http.post(base + '/messages', JSON.stringify({body: "A message for private like counts"}), {
     headers: {Authorization: 'Bearer ' + users[0].t, 'Content-Type': 'application/json'},
@@ -33,48 +35,40 @@ export function setup() {
   return {users, ids, ownId: authored.json("id")};
 }
 
-function read(name, path, user) {
+function request(name, method, path, body, expect, user) {
   const t = Date.now();
-  const headers = user ? {Authorization: 'Bearer ' + user.t} : {};
-  const res = http.get(base + path, {headers, tags: {name}});
-  console.log(JSON.stringify({t, n: name, s: res.status, d: res.timings.duration, ok: Number(res.status === 200)}));
+  const headers = {};
+  if (user) headers.Authorization = 'Bearer ' + user.t;
+  if (body !== null) headers['Content-Type'] = 'application/json';
+  const res = http.request(method, base + path, body === null ? null : JSON.stringify(body), {headers, tags: {name}});
+  const row = {t, n: name, s: res.status, d: res.timings.duration, ok: Number(res.status === expect),
+    authenticated: Boolean(user)};
+  if (res.status === 503) {
+    try { row.error_code = res.json('error.code'); } catch (_) { /* malformed error bodies remain failures */ }
+  }
+  if (expect === 201 && row.ok) row.id = res.json('id');
+  console.log(JSON.stringify(row));
+}
+
+function read(name, path, user) {
+  request(name, 'GET', path, null, 200, user);
 }
 
 function reply(data) {
   const id = data.ids[random(data.ids.length)];
   const user = data.users[random(data.users.length)];
-  const t = Date.now();
-  const res = http.post(base + '/messages/' + id + '/replies',
-    JSON.stringify({body: 'A reply from the load run ' + t}), {
-      headers: {Authorization: 'Bearer ' + user.t, 'Content-Type': 'application/json'},
-      tags: {name: 'reply'},
-    });
-  const ok = res.status === 201;
-  console.log(JSON.stringify({t, n: 'reply', s: res.status, d: res.timings.duration,
-    ok: Number(ok), id: ok ? res.json('id') : undefined}));
+  request('reply', 'POST', '/messages/' + id + '/replies', {body: 'A reply from the load run ' + Date.now()}, 201, user);
 }
 
 function react(name, method, data) {
   const id = data.ids[random(data.ids.length)];
   const user = data.users[random(data.users.length)];
-  const t = Date.now();
-  const res = http.request(method, base + '/messages/' + id + '/likes', null, {
-    headers: {Authorization: 'Bearer ' + user.t}, tags: {name},
-  });
-  console.log(JSON.stringify({t, n: name, s: res.status, d: res.timings.duration,
-    ok: Number(res.status === 204)}));
+  request(name, method, '/messages/' + id + '/likes', null, 204, user);
 }
 
 const custom = {
   celebrity_post(data) {
-    const t = Date.now();
-    const res = http.post(base + '/messages', JSON.stringify({body: 'Celebrity post ' + t}), {
-      headers: {Authorization: 'Bearer ' + data.users[0].t, 'Content-Type': 'application/json'},
-      tags: {name: 'celebrity_post'},
-    });
-    const ok = res.status === 201;
-    console.log(JSON.stringify({t, n: 'celebrity_post', s: res.status, d: res.timings.duration,
-      ok: Number(ok), id: ok ? res.json('id') : undefined}));
+    request('celebrity_post', 'POST', '/messages', {body: 'Celebrity post ' + Date.now()}, 201, data.users[0]);
   },
   chronological(data) {
     read('chronological', '/feed?order=chronological', data.users[random(data.users.length)]);
@@ -94,8 +88,9 @@ const custom = {
     read('feed', '/feed', data.users[index]);
   },
   post(data) {
-    if (Math.random() < 0.2) ops.post({users: [data.users[0]]});
-    else ops.post(data);
+    const index = Math.random() < 0.2 ? 0 : random(data.users.length);
+    request('post', 'POST', '/messages', {body: 'load ' + Math.random().toString(36).slice(2) + ' ' + Date.now()},
+      201, data.users[index]);
   },
   explore() {
     read('explore', '/explore');

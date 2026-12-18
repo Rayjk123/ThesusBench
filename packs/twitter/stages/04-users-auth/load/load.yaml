@@ -1,10 +1,10 @@
-# Stage 4 load (Twitter stages 4-7 tab, stage 4 "Load"): launch size, 30 requests per second for
+# Stage 4 load (Twitter stages 4-7 tab, stage 4 "Load"): launch data, 150 requests per second for
 # 2 minutes. k6 setup() signs up and logs in a pool of 200 users (`tokens`); posts and edits use
 # their tokens, edits only touch a message by its own author, list reads are anonymous and
 # `login` logs one of them in again. Logins pay for the slow password hash by design, so they
 # have their own p95 target and the main target covers everything else.
 script: auth.js
-rate: 30
+rate: 150
 duration: 120s
 warmup: 15s
 pool: 300            # messages created in setup(), round-robin over the users, for edits

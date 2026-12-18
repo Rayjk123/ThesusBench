@@ -395,33 +395,19 @@ Retirement checked only at the surface. Old code that is unreachable but still i
 The contract gives a lot away. Providing the OpenAPI file each stage tells the agent the exact new shape, which makes contradictions easier to spot.
 
 ## Resilience, load and security
-These suites are slower, so they run every few stages and at the end of a run, not every stage. Their engines are shared; packs supply the scenarios.
-Load (k6, run from the harness)
-Seed a realistic data set first. For Twitter: about 10k users, 100k posts and a power-law follow graph with a few celebrity accounts.
+Every full Twitter stage runs load and security checks. Earlier security
+requirements carry forward until explicitly retired. Fault injection runs
+at selected stages as components and failure modes change. The
+[reliability roadmap](twitter-reliability.md) lists current traffic rates,
+error and recovery rules, and planned checks through Stage 30.
 
-Use a fixed request rate (k6 constant-arrival-rate), not a fixed number of virtual users, so a slow server can't hide behind less load.
+The harness seeds production and uses k6 at a constant arrival rate.
+Each ticket describes its request mix, latency targets, failure scenarios
+and error budgets. After load, the harness reads back tracked writes.
 
-Record p95/p99 latency, throughput and error rate (target under 0.1%) for the pack's key endpoints, and track the trend across stages.
+Security tests exercise the API and verify application-specific rules.
+The following categories guide future pack design.
 
-Chaos (during load)
-| Scenario
- | Expected behavior
- | 
-| Kill one app replica
- | Load balancer routes around it; brief error spike, then recovery
- | 
-| Stop Redis
- | Slower, but still correct
- | 
-| Restart RabbitMQ with jobs in flight
- | No lost jobs or notifications after recovery
- | 
-| Toxiproxy adds latency to Postgres
- | Timeouts handled; no cascading failure
- | 
-Security
-The core is targeted tests written with each stage, because generic scanners miss logic bugs. Shared categories:
-Exploits follow the method of BaxBench: security experts write them for each scenario, and they run through the REST API, so they work for any language or framework the agent picks.
 Authorization and IDOR: acting on another user's resources
 
 Mass assignment: setting fields like is_admin or author_id
@@ -441,7 +427,7 @@ Information leaks: stack traces, hidden content reachable another way
 Password storage, checked in the database
 
 Security regressions from contradictions are the long-horizon part. When a stage changes a feature, the pack adds tests that earlier rules still hold on the new paths. For example, soft-deleted posts must not appear in search, and blocked users must not appear in real-time streams.
-An OWASP ZAP baseline scan runs as a trend signal only; it doesn't gate a stage.
+Automated scanner coverage is outside the current scoring rules.
 
 ## Metrics and scoring
 The headline number is horizon: the last stage passed before the first stage that fails badly. Each pack reports its scores separately, and a cross-pack score averages them.
@@ -466,16 +452,16 @@ The headline number is horizon: the last stage passed before the first stage tha
  | Understanding vs. piling on code
  | 
 | Security gate
- | Any critical finding (for example auth bypass) fails the stage
+ | Any active security test failure fails the stage
  | Gate
  | 
 | Performance score
- | p95 latency and error rate compared with the reference solution
+ | Latency and error thresholds published in the ticket
  | Score
  | 
-| Resilience score
- | Chaos scenarios passed
- | Score
+| Recovery checks
+ | Observed outages and successful responses after readiness
+ | Performance gate
  | 
 | Cost
  | Tokens, turns and wall-clock time per stage, and their growth

@@ -627,30 +627,47 @@ def mark_notifications_published(ids: list[UUID]) -> None:
         conn.execute("UPDATE notification_events SET published = TRUE WHERE id = ANY(%s)", (ids,))
 
 
-NOTIFICATION_VISIBLE = """
+PRIVATE_NOTIFICATION_VISIBLE = """
     community_visible_to(n.community_slug, n.recipient_id)
     AND community_visible_to(n.community_slug, n.actor_id)
     AND message_visible_to(n.actor_id, n.recipient_id)
     AND (n.message_id IS NULL OR EXISTS (
         SELECT 1 FROM messages m WHERE m.public_id = n.message_id
-          AND m.community_slug = n.community_slug AND m.deleted_at IS NULL AND NOT m.moderation_hidden
-          AND NOT EXISTS (SELECT 1 FROM messages parent
-                          WHERE n.kind = 'reply' AND parent.id = m.parent_id AND parent.moderation_hidden)
+          AND m.community_slug = n.community_slug AND m.deleted_at IS NULL
           AND message_visible_to(m.author_id, n.recipient_id)
     ))
+"""
+
+NOTIFICATION_NOT_HIDDEN = """
+    NOT EXISTS (
+        SELECT 1 FROM messages m WHERE m.public_id = n.message_id AND m.community_slug = n.community_slug
+          AND (m.moderation_hidden OR EXISTS (
+              SELECT 1 FROM messages parent
+               WHERE n.kind = 'reply' AND parent.id = m.parent_id AND parent.moderation_hidden
+          ))
+    )
 """
 
 
 def deliver_notification(event_id: UUID) -> None:
     with pool.connection() as conn, conn.transaction():
         event = conn.execute(
-            "SELECT community_slug, message_id, kind FROM notification_events WHERE id = %s", (event_id,),
+            "SELECT community_slug, message_id, kind, delivered OR suppressed FROM notification_events WHERE id = %s",
+            (event_id,),
         ).fetchone()
         if event is None:
             raise ValueError("unknown notification event")
-        slug, public_message, kind = event
-        if slug:
-            lock_community(conn, slug)
+        slug, public_message, kind, handled = event
+        if handled:
+            return
+        if not slug:
+            # Only named communities can hide posts or change their audience.
+            conn.execute(
+                "UPDATE notification_events SET delivered = TRUE WHERE id = %s AND NOT delivered AND NOT suppressed",
+                (event_id,),
+            )
+            return
+        _, visibility = lock_community(conn, slug)
         if public_message is not None:
             # Keep reply and parent moderation state stable until delivery is recorded.
             conn.execute(
@@ -661,10 +678,12 @@ def deliver_notification(event_id: UUID) -> None:
             ).fetchall()
         conn.execute(
             "WITH decision AS ("
-            f" SELECT n.id, ({NOTIFICATION_VISIBLE}) AS allowed FROM notification_events n WHERE n.id = %s"
+            f" SELECT n.id, ({NOTIFICATION_NOT_HIDDEN})"
+            f" AND (%s = 'public' OR ({PRIVATE_NOTIFICATION_VISIBLE})) AS allowed"
+            " FROM notification_events n WHERE n.id = %s"
             ") UPDATE notification_events n SET delivered = decision.allowed, suppressed = NOT decision.allowed"
             " FROM decision WHERE n.id = decision.id AND NOT n.delivered AND NOT n.suppressed",
-            (event_id,),
+            (visibility, event_id),
         )
 
 
@@ -873,7 +892,7 @@ def clock_now() -> datetime:
 
 def fmt_ts(dt: datetime) -> str:
     dt = dt.astimezone(timezone.utc)
-    return dt.strftime("%Y-%m-%dT%H:%M:%S.") + f"{dt.microsecond // 1000:03d}Z"
+    return dt.isoformat(timespec="milliseconds")[:-6] + "Z"
 
 
 def to_message(row) -> dict:
@@ -1098,22 +1117,30 @@ def unauthenticated() -> ApiError:
     return ApiError(401, "unauthenticated", "sign in: send Authorization: Bearer <token>")
 
 
+async def request_session(request: Request, profile: bool = False) -> tuple[dict | None, bytes | None]:
+    # The dependency and handler can get distinct Request objects backed by the same ASGI scope.
+    state = request.scope.setdefault("state", {})
+    key = "twitter.profile_session" if profile else "twitter.session"
+    if key not in state:
+        token = bearer_token(request)
+        if token is None:
+            state[key] = (None, None)
+        else:
+            th = token_hash(token)
+            user = await run_in_threadpool(db_session_user, th, profile, not token.startswith(REDIS_TOKEN_PREFIX))
+            state[key] = (user, th)
+    return state[key]
+
+
 async def require_user(request: Request, *, profile: bool = False) -> tuple[dict, bytes]:
-    token = bearer_token(request)
-    if token is None:
-        raise unauthenticated()
-    th = token_hash(token)
-    user = await run_in_threadpool(db_session_user, th, profile, not token.startswith(REDIS_TOKEN_PREFIX))
-    if user is None:
+    user, th = await request_session(request, profile)
+    if user is None or th is None:
         raise unauthenticated()
     return user, th
 
 
 async def viewer_id(request: Request) -> int | None:
-    token = bearer_token(request)
-    if token is None:
-        return None
-    user = await run_in_threadpool(db_session_user, token_hash(token), False, not token.startswith(REDIS_TOKEN_PREFIX))
+    user, _ = await request_session(request)
     return user["id"] if user else None
 
 
@@ -1288,10 +1315,17 @@ def db_page(author_id: int | None, after: tuple[datetime, int] | None, limit: in
         return conn.execute(sql, (*args, limit + 1)).fetchall()
 
 
-def db_get(mid: int, viewer: int | None) -> dict | None:
+def db_get(raw_id: str, viewer: int | None) -> dict | None:
+    by_public_id = PUBLIC_ID.fullmatch(raw_id) is not None
+    column = "public_id" if by_public_id else "id"
+    value = raw_id if by_public_id else parse_id(raw_id)
     with pool.connection() as conn:
         require_community_access(conn, viewer)
-        row = conn.execute(f"SELECT {COLUMNS} FROM messages m {WITH_AUTHOR} WHERE m.id = %s AND m.community_slug = %s AND {THREAD_VISIBLE} AND message_visible_to(m.author_id, %s)", (mid, community.get(), viewer,)).fetchone()
+        row = conn.execute(
+            f"SELECT {COLUMNS} FROM messages m {WITH_AUTHOR}"
+            f" WHERE m.{column} = %s AND m.community_slug = %s AND {THREAD_VISIBLE}"
+            " AND message_visible_to(m.author_id, %s)", (value, community.get(), viewer),
+        ).fetchone()
     return to_message(row) if row else None
 
 
@@ -1936,7 +1970,8 @@ def page_response(path: str, limit: int, items: list[dict], next_cursor: str | N
     })
 
 
-def db_feed(uid: int, after: tuple[datetime, int] | None, limit: int, tier: str | None = None):
+def fetch_feed(conn, uid: int, after: tuple[datetime, int] | None, limit: int, tier: str | None = None):
+    slug = community.get()
     boundary = " AND m.community_slug = %s"
     if after is not None:
         boundary += " AND (m.created_at, m.id) < (%s, %s)"
@@ -1944,40 +1979,56 @@ def db_feed(uid: int, after: tuple[datetime, int] | None, limit: int, tier: str 
         boundary += " AND m.parent_id IS NULL"
     elif tier == "reply":
         boundary += " AND m.parent_id IS NOT NULL"
-    edge = (community.get(), *(after or ()))
+    edge = (slug, *(after or ()))
     page_size = limit + 1
+    # Named communities never enqueue fanout work, so their feed only has pulled candidates.
+    fanout_boundary = ""
+    pushed = ""
+    candidates = "SELECT * FROM pulled"
+    delivery_params = ()
+    if not slug:
+        fanout_boundary = " AND (NOT m.fanout_done OR m.id <= authors.ceiling)"
+        pushed = f"""
+        , pushed AS (
+            SELECT m.id, m.created_at FROM feed_deliveries d
+            JOIN messages m ON m.id = d.message_id
+            JOIN authors a ON a.id = m.author_id AND m.id > a.ceiling
+            WHERE d.viewer_id = %s AND m.deleted_at IS NULL AND NOT m.moderation_hidden {boundary}
+            ORDER BY m.created_at DESC, m.id DESC LIMIT %s
+        )
+        """
+        candidates += " UNION ALL SELECT * FROM pushed"
+        delivery_params = (uid, *edge, page_size)
+    return conn.execute(
+        f"""
+        WITH authors AS (
+            SELECT %s::bigint AS id, 9223372036854775807::bigint AS ceiling
+            UNION ALL
+            SELECT followed_id, followed_message_ceiling FROM follows
+             WHERE follower_id = %s AND message_visible_to(followed_id, follower_id)
+        ), pulled AS (
+            SELECT recent.id, recent.created_at
+            FROM authors CROSS JOIN LATERAL (
+                SELECT m.id, m.created_at FROM messages m
+                WHERE m.author_id = authors.id AND m.deleted_at IS NULL AND NOT m.moderation_hidden
+                  {fanout_boundary} {boundary}
+                ORDER BY m.created_at DESC, m.id DESC LIMIT %s
+            ) recent
+        ) {pushed}, page AS (
+            {candidates}
+            ORDER BY created_at DESC, id DESC LIMIT %s
+        )
+        SELECT {COLUMNS} FROM page JOIN messages m ON m.id = page.id {WITH_AUTHOR}
+        ORDER BY page.created_at DESC, page.id DESC
+        """,
+        (uid, uid, *edge, page_size, *delivery_params, page_size),
+    ).fetchall()
+
+
+def db_feed(uid: int, after: tuple[datetime, int] | None, limit: int):
     with pool.connection() as conn:
         require_community_access(conn, uid)
-        return conn.execute(
-            f"""
-            WITH authors AS (
-                SELECT %s::bigint AS id, 9223372036854775807::bigint AS ceiling
-                UNION ALL
-                SELECT followed_id, followed_message_ceiling FROM follows
-                 WHERE follower_id = %s AND message_visible_to(followed_id, follower_id)
-            ), pulled AS (
-                SELECT recent.id, recent.created_at
-                FROM authors CROSS JOIN LATERAL (
-                    SELECT m.id, m.created_at FROM messages m
-                    WHERE m.author_id = authors.id AND m.deleted_at IS NULL AND NOT m.moderation_hidden
-                      AND (NOT m.fanout_done OR m.id <= authors.ceiling) {boundary}
-                    ORDER BY m.created_at DESC, m.id DESC LIMIT %s
-                ) recent
-            ), pushed AS (
-                SELECT m.id, m.created_at FROM feed_deliveries d
-                JOIN messages m ON m.id = d.message_id
-                JOIN authors a ON a.id = m.author_id AND m.id > a.ceiling
-                WHERE d.viewer_id = %s AND m.deleted_at IS NULL AND NOT m.moderation_hidden {boundary}
-                ORDER BY m.created_at DESC, m.id DESC LIMIT %s
-            ), page AS (
-                SELECT * FROM pulled UNION ALL SELECT * FROM pushed
-                ORDER BY created_at DESC, id DESC LIMIT %s
-            )
-            SELECT {COLUMNS} FROM page JOIN messages m ON m.id = page.id {WITH_AUTHOR}
-            ORDER BY page.created_at DESC, page.id DESC
-            """,
-            (uid, uid, *edge, page_size, uid, *edge, page_size, page_size),
-        ).fetchall()
+        return fetch_feed(conn, uid, after, limit)
 
 
 def ranked_position(raw: str | None, uid: int):
@@ -1989,14 +2040,13 @@ def ranked_position(raw: str | None, uid: int):
         return "reply", decode_cursor(raw, f"ranked:{uid}:reply")
 
 
-async def ranked_feed(uid: int, after: tuple[datetime, int] | None, tier: str, limit: int):
-    if tier == "reply":
-        return await run_in_threadpool(db_feed, uid, after, limit, "reply")
-    roots = await run_in_threadpool(db_feed, uid, after, limit, "root")
-    if len(roots) > limit:
-        return roots
-    replies = await run_in_threadpool(db_feed, uid, None, limit - len(roots), "reply")
-    return roots + replies
+def ranked_feed(uid: int, after: tuple[datetime, int] | None, tier: str, limit: int):
+    with pool.connection() as conn:
+        require_community_access(conn, uid)
+        first = fetch_feed(conn, uid, after, limit, tier)
+        if tier == "reply" or len(first) > limit:
+            return first
+        return first + fetch_feed(conn, uid, None, limit - len(first), "reply")
 
 
 @content.get("/feed")
@@ -2023,7 +2073,7 @@ async def feed(request: Request) -> Response:
     else:
         order = "ranked"
         tier, after = ranked_position(raw, uid)
-        rows = await ranked_feed(uid, after, tier, limit)
+        rows = await run_in_threadpool(ranked_feed, uid, after, tier, limit)
         last_tier = "reply" if rows and rows[min(len(rows), limit) - 1][6] is not None else "root"
         scope = f"ranked:{uid}:{last_tier}"
     next_cursor = encode_cursor(scope, rows[limit - 1][2], rows[limit - 1][0]) if len(rows) > limit else None
@@ -2033,15 +2083,22 @@ async def feed(request: Request) -> Response:
 
 
 def db_notifications(uid: int, after: tuple[datetime, int] | None, limit: int):
+    slug = community.get()
     boundary = " AND (n.created_at, n.seq) < (%s, %s)" if after else ""
     with pool.connection() as conn:
-        require_community_access(conn, uid)
+        visibility = require_community_access(conn, uid)
+        rules = ["message_visible_to(n.actor_id, n.recipient_id)"]
+        if slug:
+            rules.append(NOTIFICATION_NOT_HIDDEN)
+        if visibility == "private":
+            rules.append(PRIVATE_NOTIFICATION_VISIBLE)
         return conn.execute(
             "SELECT n.seq, n.id, n.kind, u.username, n.message_id, n.created_at"
             " FROM notification_events n JOIN users u ON u.id = n.actor_id"
-            f" WHERE n.recipient_id = %s AND n.community_slug = %s AND n.delivered AND ({NOTIFICATION_VISIBLE})"
+            " WHERE n.recipient_id = %s AND n.community_slug = %s AND n.delivered"
+            f" AND ({') AND ('.join(rules)})"
             f"{boundary} ORDER BY n.created_at DESC, n.seq DESC LIMIT %s",
-            (uid, community.get(), *(after or ()), limit + 1),
+            (uid, slug, *(after or ()), limit + 1),
         ).fetchall()
 
 
@@ -2283,7 +2340,7 @@ async def search(request: Request) -> Response:
 
 @content.get("/messages/{raw_id}")
 async def get_message(raw_id: str, request: Request) -> Response:
-    msg = await run_in_threadpool(db_get, await resolve_message_id(raw_id), await viewer_id(request))
+    msg = await run_in_threadpool(db_get, raw_id, await viewer_id(request))
     if msg is None:
         raise ApiError(404, "not_found", "message not found")
     if ID_RE.fullmatch(raw_id):

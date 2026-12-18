@@ -2,6 +2,9 @@
 
 **Stages 22 and 23 have development snapshots. Stages 24–30 are planned.** These stages build on Redis-backed sessions in Stage 19, queued notifications in Stage 20, and community-scoped data in Stage 21. Each stage begins with live data and traffic from the preceding stage. Routes, schemas, and load profiles belong in the stage contracts. The acceptance criteria below define the product behavior those contracts must cover.
 
+See the [reliability roadmap](twitter-reliability.md) for the traffic ramp,
+permission checks and failure scenarios that accompany each product change.
+
 ## Rollout rules
 
 - Prepare compatible storage and backfill existing records while the previous release still serves traffic. Exercise reads and writes through the load balancer with old and new replicas during the transition. Switch traffic once both versions can honor the active rules. Remove compatibility paths only after the prior version has drained.

@@ -213,3 +213,12 @@ def test_legacy_studies_explicitly_use_single_submission():
     budget = {"wall_seconds": 60, "usd": 1, "tokens": 200}
     assert compare._argv(trial, system, budget)[-2:] == ["--retries", "0"]
     assert compare._argv(trial, system, budget, 2)[-2:] == ["--retries", "2"]
+
+
+@pytest.mark.parametrize("suite", ["security", "regression"])
+def test_security_failure_counts_even_when_ordinary_regression_rate_passes(suite):
+    issue = {"kind": "assertion", "id": "06.security.authorization"}
+    result = {"suites": {suite: {"passed": 99, "failed": 1, "failures": [issue]}}}
+    assert compare._observed_candidate_failure(result)
+    issue["kind"] = "error"
+    assert not compare._observed_candidate_failure(result)

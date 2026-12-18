@@ -117,6 +117,7 @@ def grade(
 
     # 1. collect
     rc_path = work / "collect.json"
+    rc_path.unlink(missing_ok=True)
     _pytest([*base, "--collect-only", "--theseus-records", str(rc_path), "-p", "no:xdist"], env, log)
     selected: list[dict[str, Any]] = []
     if rc_path.exists():
@@ -140,6 +141,7 @@ def grade(
         if not batches[batch]:
             return
         rp = work / f"{batch}.json"
+        rp.unlink(missing_ok=True)
         rc = _pytest([*base, "--theseus-batch", batch, "--theseus-records", str(rp), *extra], env, log)
         if not rp.exists():
             errors.append(f"{batch} batch produced no records (pytest exit {rc}); see {log}")
@@ -171,6 +173,7 @@ def grade(
     doc = res.build(
         stage=stage, tests=tests, suites_run=suites, pack=pack.id, commit=commit,
         deploy={"clean": deploy_clean}, errors=errors, existing=res.load_existing(out, stage),
+        selected=selected,
     )
     path = res.write(doc, out, tests, errors)
     return GradeOutcome(path, doc, tests, errors, selected)
@@ -178,4 +181,4 @@ def grade(
 
 def _stub(t: dict[str, Any]) -> dict[str, Any]:
     return {"id": t["id"], "suite": t["result_suite"], "test_suite": t["suite"], "stage": t["stage"],
-            "critical": t["critical"], "batch": t["batch"]}
+            "critical": t["critical"], "batch": t["batch"], "missing": True}

@@ -18,6 +18,10 @@ KINDS = ("assertion", "contract", "error", "timeout")
 MIN_PASS_RATE = {"feature": 0.90, "regression": 0.95, "retirement": 1.0, "persistence": 1.0}
 
 
+def is_security_test(test_id: str) -> bool:
+    return test_id.partition(".")[2].startswith("security.")
+
+
 def schema() -> dict[str, Any]:
     return json.loads(RESULTS_SCHEMA.read_text())
 
@@ -41,6 +45,8 @@ def suite_summary(tests: list[dict[str, Any]]) -> dict[str, Any]:
     s: dict[str, Any] = {"passed": 0, "failed": 0, "skipped": 0, "critical_failed": 0, "failures": []}
     for t in tests:
         s[t["outcome"]] += 1
+        if t["outcome"] == "skipped" and t["suite"] == "regression" and is_security_test(t["id"]):
+            s["security_skipped"] = s.get("security_skipped", 0) + 1
         if t["outcome"] == "failed":
             if t.get("critical"):
                 s["critical_failed"] += 1
@@ -49,6 +55,18 @@ def suite_summary(tests: list[dict[str, Any]]) -> dict[str, Any]:
                 f["message"] = t["message"]
             s["failures"].append(f)
     return s
+
+
+def security_evidence_errors(selected: Iterable[dict[str, Any]], tests: Iterable[dict[str, Any]]) -> list[str]:
+    outcomes = {t["id"]: t["outcome"] for t in tests if not t.get("missing")}
+    errors = []
+    for test in selected:
+        test_id = test["id"]
+        if is_security_test(test_id):
+            outcome = outcomes.get(test_id, "missing")
+            if outcome in ("skipped", "missing"):
+                errors.append(f"security test {test_id}: {outcome} result")
+    return errors
 
 
 def evidence_problems(doc: dict[str, Any], steps: Iterable[dict[str, Any]], *,
@@ -89,13 +107,21 @@ def evidence_problems(doc: dict[str, Any], steps: Iterable[dict[str, Any]], *,
 def _functional(doc: dict[str, Any], errors: list[str], require_production: bool) -> str:
     if errors:
         return "error"
+    suites = doc["suites"]
+    security = suites.get("security", {})
+    regression = suites.get("regression", {})
+    if (security.get("skipped") or regression.get("security_skipped")
+            or security.get("security_missing") or regression.get("security_missing")):
+        return "error"
     if doc["deploy"].get("clean") != "healthy":
         return "fail"
     if require_production and doc["deploy"].get("production") != "rolled_out":
         return "fail"
     if doc["deploy"].get("production") in ("rolled_back", "build_failed"):
         return "fail"
-    for name, s in doc["suites"].items():
+    if security.get("failed") or any(is_security_test(f["id"]) for f in regression.get("failures", [])):
+        return "fail"
+    for name, s in suites.items():
         if s.get("critical_failed", 0) > 0:
             return "fail"
         ran = s["passed"] + s["failed"]
@@ -153,6 +179,7 @@ def build(
     deploy: dict[str, Any] | None = None,
     errors: list[str] | None = None,
     existing: dict[str, Any] | None = None,
+    selected: Iterable[dict[str, Any]] = (),
 ) -> dict[str, Any]:
     """Build a results document. ``existing`` (a previous results/NN.json) keeps its
     suites that weren't run this time, and its non-suite sections."""
@@ -169,8 +196,13 @@ def build(
     dep.setdefault("clean", "healthy")
     doc["deploy"] = dep
     suites = dict(doc.get("suites") or {})
+    reported = {t["id"] for t in tests if not t.get("missing")}
+    missing_security = [t for t in selected if is_security_test(t["id"]) and t["id"] not in reported]
     for name in suites_run:
         suites[name] = suite_summary([t for t in tests if t["suite"] == name])
+        missing = sum(t["result_suite"] == name for t in missing_security)
+        if missing:
+            suites[name]["security_missing"] = missing
     doc["suites"] = {k: suites[k] for k in RESULT_SUITES if k in suites}
     doc["contract_violations"] = sum(
         1 for s in doc["suites"].values() for f in s.get("failures", []) if f["kind"] == "contract"
