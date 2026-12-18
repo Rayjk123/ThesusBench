@@ -1497,6 +1497,10 @@ def db_session_user(th: bytes, profile: bool, legacy: bool) -> dict | None:
     uid, expiry = json.loads(stored)
     if expiry <= to_micros(now):
         return None
+    # Redis is authoritative after cutover. Only profile and community metadata routes need a full
+    # profile. All other callers consume the validated principal's ID.
+    if not profile:
+        return {"id": uid}
     with pool.connection() as conn:
         row = conn.execute(f"SELECT {columns} FROM users u WHERE u.id = %s", (uid,)).fetchone()
         return to_user(row) if row else None
@@ -1712,7 +1716,7 @@ def db_set_membership(slug: str, uid: int, joining: bool) -> None:
 
 @app.post("/communities")
 async def create_community(request: Request) -> Response:
-    user, _ = await require_user(request)
+    user, _ = await require_user(request, profile=True)
     data = await read_json_object(request)
     unknown = data.keys() - {"slug", "name", "visibility"}
     if unknown:
@@ -1796,7 +1800,7 @@ async def privacy_actor(request: Request, slug: str, *, invitation_route: bool =
     ensure_community_slug(slug)
     if not invitation_route and await run_in_threadpool(db_community, slug, await viewer_id(request)) is None:
         raise community_not_found()
-    user, _ = await require_user(request)
+    user, _ = await require_user(request, profile=True)
     return user
 
 

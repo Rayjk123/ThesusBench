@@ -73,6 +73,35 @@ and workload mix are in `stages/NN/load/result.json`. Run calibration on an
 idle host. A fault exercise is part of a stage, so it uses the same submission
 and repair budget as the other checks.
 
+## Calibration evidence
+
+The first trial added 10 requests per second after Stage 5. With one
+replica offline, Stage 18 missed its outage budget at 430 requests per
+second. Later workloads also missed latency or error limits. The smaller
+step above keeps the same latency, error and data integrity rules.
+
+In local Docker checks, each of the 23 workloads passed on a restored
+reference checkpoint at the listed rate. Each fault below lasted its
+configured duration. Recovery is measured from the restart request.
+
+| Stage | Component stopped | Recovery in this check |
+| --- | --- | ---: |
+| 1 | App replica | 1.263 s |
+| 18 | App replica | 1.148 s |
+| 19 | Redis | 1.595 s |
+| 20 | RabbitMQ | 6.905 s |
+| 23 | App replica | 1.151 s |
+
+At Stage 19, all 3,993 authenticated requests in the measured offline
+interval received the required session error. All 454 anonymous reads
+succeeded. This exercise exposed an infrastructure bug where retrying
+HTTP 503 responses caused the proxy to eject healthy replicas. The proxy
+now passes application 503 responses through.
+
+These are individual calibration observations. They do not measure model
+performance or qualify a full release. The [release checklist](release-readiness.md)
+requires independent continuous runs on the declared hardware.
+
 ## Planned checks for Stages 24–30
 
 These are design targets. Set exact rates and deadlines after measuring the
