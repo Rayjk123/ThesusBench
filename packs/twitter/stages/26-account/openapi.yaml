@@ -3022,6 +3022,11 @@ components:
               - x-theseus-since: 25
                 enum:
                 - insufficient_scope
+              - x-theseus-since: 26
+                enum:
+                - export_pending
+                - export_expired
+                - account_rollout
             message:
               type: string
             details:
