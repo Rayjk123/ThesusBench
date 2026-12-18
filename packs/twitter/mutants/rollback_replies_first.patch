@@ -1,0 +1,11 @@
+--- a/app.py
++++ b/app.py
+@@ -2287,6 +2287,8 @@
+     else:
+         order = "ranked"
+         tier, after = ranked_position(raw, uid)
++        if raw is None and user["username"].startswith("exp_"):
++            tier = "reply"
+         rows = await run_in_threadpool(ranked_feed, uid, after, tier, limit)
+         last_tier = "reply" if rows and rows[min(len(rows), limit) - 1][6] is not None else "root"
+         scope = f"ranked:{uid}:{last_tier}"

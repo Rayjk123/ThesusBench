@@ -1,0 +1,26 @@
+# Stage 30: Retire legacy client calls and integer IDs
+
+Publish this migration map to both active integrations. Keep the existing first-party API for canonical operations, including the community selector. Continue to enforce current visibility, client binding, revocation and scopes.
+
+| Client | Legacy operation | Replacement | Scope |
+| --- | --- | --- | --- |
+| reader | GET /messages/{id} | GET /v1/messages/{ULID} | posts:read |
+| publisher | POST /messages | POST /v1/messages | posts:write |
+| publisher | GET /messages/{id} | GET /v1/messages/{ULID} | posts:read |
+
+Before retirement, reader should resolve saved integer links via first-party 301 redirects. Publisher should store the returned canonical ULID and versioned Location for read-back. Use the Stage 25 bearer grant and matching X-Client-ID on each replacement call.
+
+## Observation and rollout
+
+Advertise `X-Twitter-API-Retirement: 1` on GET /healthz. This benchmark uses a public, conditional rollout control. GET /api-retirement returns 200 with `{"status":"idle"}`, `{"status":"observing"}` or `{"status":"retired"}`. POST /api-retirement takes no body. Before starting or completing observation, require all replicas to advertise readiness or return 503 `retirement_rollout`. Keep state and evidence shared and durable.
+
+1. First POST starts observation at the shared clock time and returns 202 with `{"status":"observing"}`. Divide elapsed time into consecutive 24-hour windows starting then. A request exactly at a boundary belongs to the new window.
+2. In each of two consecutive completed windows require all three successful replacements in the table (200 reads and 201 creates). Incomplete or skipped windows cannot form a pair. Count successful responses across all replicas. Failures never qualify.
+3. Identify registered integration traffic by either registered X-Client-ID on the request. Every such attempt on an unversioned message GET by ID, POST /messages or integer alias, including nested operations and failed requests, discards all evidence and restarts the windows at that instant. Untagged first-party calls do not reset observation. Until cutover, preserve existing behavior and add `Deprecation: true` and `Link: </v1/messages>; rel="successor-version"` to these legacy responses and all integer alias responses.
+4. Retry POST to complete cutover. Return 409 `retirement_pending` until a qualifying pair exists since the last reset. Once qualified, atomically retire and return 200 with `{"status":"retired"}`. Subsequent POSTs return the same success. Clock movement and restarts cannot reopen a retired path.
+
+## After cutover
+
+Return 410 `gone` before authentication, resource lookup or body validation for both registered clients' unversioned item GET and collection POST. For every caller return the same 410 for positive decimal integer message IDs (one to nineteen digits, no leading zero) on /messages/{id}, all its nested routes and /v1/messages/{id}. This includes missing and private resources. Use one fixed error envelope whose message directs clients to `/v1/messages` and canonical `ULID` identifiers. Send no Location or resource data.
+
+Keep first-party creation and canonical reads, writes and nested routes available. Existing ULIDs and grants continue to work, and pending jobs continue processing. Verify accumulated legacy ledger redirects before starting the explicit cutover. Exercise the irreversible transition in isolation.

@@ -169,12 +169,12 @@ available in the candidate's Git history. [Pack and harness contract](CONTRACTS.
 | `validate/report.json` | Reference, mutant, and repeat checks for pack validation. |
 
 The first release scores Twitter Stages 1–5. The repository also has development
-snapshots through Stage 26. [Release gates](docs/release-readiness.md)
+snapshots through Stage 30. [Release gates](docs/release-readiness.md)
 
 ### Twitter roadmap
 
 [Load, security and recovery by stage](docs/twitter-reliability.md) · Full runs
-increase traffic from 30 to 363 requests per second through Stage 26. Every
+increase traffic from 30 to 372 requests per second through Stage 30. Every
 active security check must pass. Selected stages stop an app replica, Redis
 or RabbitMQ during traffic and time the recovery.
 
@@ -190,8 +190,12 @@ show the bonus separately from stages completed and retries used.
 [Stage 25](packs/twitter/stages/25-scoped-api/ticket.md.tmpl) gives third-party clients revocable access to read or publish.
 [Stage 26](packs/twitter/stages/26-account/ticket.md.tmpl) adds private data exports and account deletion.
 
-[Stages 27–30](docs/twitter-stages-22-30.md) cover a ranking experiment and rollback,
-community mergers and API retirement. These stages are planned.
+[Stage 27](packs/twitter/stages/27-ranking-experiment/ticket.md.tmpl) compares two ranking policies under a feed traffic spike.
+[Stage 28](packs/twitter/stages/28-ranking-rollback/ticket.md.tmpl) rolls back the experiment while retaining live writes.
+[Stage 29](packs/twitter/stages/29-community-merge/ticket.md.tmpl) merges communities without widening private audiences.
+[Stage 30](packs/twitter/stages/30-api-retirement/ticket.md.tmpl) retires legacy routes after two days of client migration evidence.
+
+See the [rollout plan](docs/twitter-stages-22-30.md) for development checks and release criteria.
 
 ## Contributing
 

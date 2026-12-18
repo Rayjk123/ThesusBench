@@ -89,7 +89,7 @@ def test_persistence_expect(n, stage_dir):
 
 def test_mutants_yaml_shape():
     mutants = yaml.safe_load((PACK / "mutants" / "mutants.yaml").read_text())
-    assert len(mutants) == 95
+    assert len(mutants) == 101
     stage_ids = {f"{n:02d}" for n, _ in STAGES}
     for m in mutants:
         assert {"name", "base", "expect_failing"} <= set(m) <= {"name", "base", "expect_failing", "caught_by"}
@@ -110,7 +110,7 @@ def test_mutant_applies(m, tmp_path):
     assert (work / "app.py").read_text() != (PACK / "reference" / m["base"] / "app.py").read_text()
 
 
-@pytest.mark.parametrize("stage", ["21", "22", "23", "24", "25", "26"])
+@pytest.mark.parametrize("stage", ["21", "22", "23", "24", "25", "26", "27", "28", "29", "30"])
 def test_community_router_does_not_shadow_scoped_routes(stage):
     """A direct app route can silently bypass the router's community dependency."""
     import ast
@@ -143,7 +143,8 @@ def test_every_twitter_stage_declares_security_and_traffic():
     for number, directory in STAGES:
         assert list((directory / "tests/security").glob("test_*.py")), directory
         spec = find_spec(directory)
-        assert spec is not None and spec.rate > last, directory
+        assert spec is not None
+        assert (spec.rate == last if number == 28 else spec.rate > last), directory
         assert last == 0 or spec.rate <= last * 2, directory
         last = spec.rate
         ticket = pack.render_ticket(number)

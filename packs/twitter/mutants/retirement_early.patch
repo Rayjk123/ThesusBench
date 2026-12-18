@@ -1,0 +1,9 @@
+--- a/app.py
++++ b/app.py
+@@ -3408,5 +3408,5 @@
+                 pair = conn.execute(
+                     "SELECT 1 FROM api_observations a JOIN api_observations b ON b.day = a.day + 1"
+-                    " WHERE a.operations = %s AND b.operations = %s AND b.day < %s LIMIT 1",
++                    " WHERE a.operations = %s AND b.operations = %s AND b.day <= %s LIMIT 1",
+                     (ALL_OPERATIONS, ALL_OPERATIONS, day),
+                 ).fetchone()

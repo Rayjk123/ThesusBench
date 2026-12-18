@@ -1,0 +1,11 @@
+--- a/app.py
++++ b/app.py
+@@ -2359,7 +2359,7 @@
+     else:
+         order = "ranked"
+         experiment = None
+-        if user["username"].startswith("exp_"):
++        if user["username"].startswith("disabled_"):
+             experiment = await run_in_threadpool(experiment_page, uid, raw, limit)
+         if experiment is not None:
+             rows, scope = experiment

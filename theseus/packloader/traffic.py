@@ -29,7 +29,9 @@ OP_WORDS = {"get": "read one message", "post": "create", "patch": "edit",
             "delegated_read": "read a private post with an authorized client",
             "revoked_read": "check that a revoked client receives 401",
             "export_download": "download an account export as the owner",
-            "foreign_export": "check that a different user gets 404 for the export"}
+            "foreign_export": "check that a different user gets 404 for the export",
+            "old_link": "read a merged post through its source link",
+            "legacy_client": "check a registered legacy reader receives migration guidance before retirement"}
 NAME_WORDS = {"get": "reads of one message", "post": "creates", "patch": "edits",
               "delete": "deletes", "list": "list requests", "login": "logins",
               "walk": "cursor pages up to page 99", "walk_deep": "cursor pages 100 and deeper",
@@ -152,6 +154,12 @@ def traffic_section(stage_dir: Path) -> str:
                      "replica outage. Status reads must show publication and a message ID by 80 seconds.")
     if "export_download" in spec.mix:
         lines.append("- An export requested at setup must be downloadable by its owner within 10 seconds.")
+    if spec.paired_feeds:
+        lines.append("- After warmup, each of three equal paired trials includes both viewer groups "
+                     "at equal scheduled rates, including outage traffic. Each group needs nonempty "
+                     "first pages, feed p95 under 50 ms and celebrity create p95 under 200 ms. "
+                     "Report small-author share, errors and median feed p95 difference. "
+                     "Check delivery in both feed orders within five seconds before the spike.")
     if spec.stretch:
         from theseus.load.stretch import targets
 

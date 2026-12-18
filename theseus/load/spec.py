@@ -17,7 +17,8 @@ OPS = ("get", "post", "patch", "delete", "list", "login", "walk", "user_list",
        "like", "unlike", "like_count", "bookmark", "unbookmark", "bookmarks", "reply", "thread", "search", "chronological", "block", "unblock", "celebrity_post",
        "notifications", "community_post", "community_reply", "community_explore", "community_feed",
        "community_notifications", "private_member", "private_outsider", "hidden_message", "report_review",
-       "schedule_status", "delegated_read", "revoked_read", "export_download", "foreign_export")
+       "schedule_status", "delegated_read", "revoked_read", "export_download", "foreign_export",
+       "old_link", "legacy_client")
 ACTIONS = ("kill_replica", "stop_service")
 CHAOS_SERVICES = ("redis", "rabbitmq")
 REDIS_OUTAGE_GRACE_S = 1.0
@@ -68,6 +69,7 @@ class LoadSpec:
     chaos_recovery_s: float | None = None
 
     stretch: bool = False
+    paired_feeds: bool = False
 
     @property
     def script_path(self) -> Path:
@@ -128,8 +130,11 @@ def load_spec(path: Path) -> LoadSpec:
         chaos=sorted(actions, key=lambda a: a.at_s),
         chaos_error_rate=(during or {}).get("error_rate"),
         lost_writes=str(raw.get("lost_writes", "check")) == "check",
+        paired_feeds=raw.get("paired_feeds") is True,
         chaos_recovery_s=recovery, stretch=raw.get("stretch") == "v1",
     )
+    if spec.paired_feeds and not {"feed", "celebrity_post"} <= spec.p95_by_name.keys():
+        raise LoadSpecError(f"{path}: paired feeds need latency targets for feed and celebrity_post")
     if "stretch" in raw and (not spec.stretch or not spec.p95_ms or spec.error_rate is None):
         raise LoadSpecError(f"{path}: stretch requires v1 and p95_ms and error_rate thresholds")
     if "login" in mix and spec.tokens < 1:

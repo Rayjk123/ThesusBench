@@ -1,0 +1,7 @@
+# Stage 28: Restore Stage 17 feed ranking
+
+The experiment reduced smaller accounts' reach. Restore the previous ordering regardless of Stage 27 scores.
+
+- Every new ranked feed, including explicit ranked requests and former experiment viewers in every scope, shows standalone posts before replies. Within each group use descending creation time and descending message ID, independent of follower count. Preserve chronological order and existing performance and freshness targets. The evaluator repeats the paired spike with the same cohorts.
+- Keep valid Stage 17 and chronological walks working. Reject Stage 27 experiment cursors with 400 invalid_cursor even if their entries would sort identically. Clients restart without a cursor.
+- Roll forward using current storage. Preserve posts, replies, reactions, memberships, moderation, pending work, credentials, account state and intervening access restrictions. Verify both replicas after cutover. Keep any shared optimizations compatible with the restored order.

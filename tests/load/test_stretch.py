@@ -9,7 +9,7 @@ from theseus.packloader.traffic import traffic_section
 STAGES = Path(__file__).resolve().parents[2] / "packs/twitter/stages"
 
 
-@pytest.mark.parametrize("stage", range(1, 27))
+@pytest.mark.parametrize("stage", range(1, 31))
 def test_stretch_tickets_and_boundaries(stage):
     folder = next(STAGES.glob(f"{stage:02d}-*"))
     spec = find_spec(folder)

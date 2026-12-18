@@ -1,0 +1,9 @@
+--- a/app.py
++++ b/app.py
+@@ -3317,5 +3317,5 @@
+             "SELECT a.approver FROM merge_approvals a JOIN users u ON u.id = a.approver"
+             " WHERE a.source = %s AND a.destination = %s AND u.username IS NOT NULL", (source, dest))}
+-        if not {sender, receiver} <= owners:
++        if not owners:
+             return {**result, "status": "pending"}
+         conn.execute("INSERT INTO community_bans SELECT %s, user_id FROM community_bans"

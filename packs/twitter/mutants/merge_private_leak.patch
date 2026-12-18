@@ -1,0 +1,9 @@
+--- a/app.py
++++ b/app.py
+@@ -546,5 +546,5 @@
+         RETURNS boolean LANGUAGE sql STABLE AS $$
+             SELECT origin IS NULL OR EXISTS (
+-                SELECT FROM communities c WHERE c.slug = origin AND (c.opened OR EXISTS (
++                SELECT FROM communities c WHERE c.slug = origin AND (true OR EXISTS (
+                     SELECT FROM community_members WHERE community_slug = origin AND user_id = viewer
+                 ))
