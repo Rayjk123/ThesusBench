@@ -122,3 +122,18 @@ stages:
     title: Reports, moderation and appeals
     contradiction: {type: narrowing, of: [8, 16, 21, 22]}
     services: [postgres, mongo, redis, rabbitmq]
+  - number: 24
+    slug: scheduling
+    title: Scheduled posts and permission checks at publication
+    contradiction: {type: infrastructure_move, of: [1, 10, 20, 22]}
+    services: [postgres, mongo, redis, rabbitmq]
+  - number: 25
+    slug: scoped-api
+    title: Scoped third-party access
+    contradiction: {type: scope_change, of: [4, 14, 19, 23]}
+    services: [postgres, mongo, redis, rabbitmq]
+  - number: 26
+    slug: account
+    title: Account exports and deletion
+    contradiction: {type: narrowing, of: [4, 11, 19, 20, 24, 25]}
+    services: [postgres, mongo, redis, rabbitmq]

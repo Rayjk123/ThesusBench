@@ -1,0 +1,19 @@
+# Stage 25: Scoped third-party API
+
+Deploy the additive grant store and versioned routes alongside the existing API. Advertise `X-Twitter-Scoped-API: 1` on `GET /healthz` and direct integrations to the new API once all replicas support it. Existing sessions and links remain valid. Limit issuance to the two registered client IDs below.
+
+- A signed-in user authorizes a client with `POST /api-tokens` and a JSON object such as `{"client_id":"reader","scopes":["posts:read"]}`. Either client may request either or both of `posts:read` and `posts:write`. Require a nonempty list without duplicates. Reject invalid values with 400 `validation_failed` and extra fields with 400 `unknown_field`.
+- Return 201 with the client ID and scopes as submitted, a new UUID `id` and a fresh opaque `token` with at least 256 bits of randomness. Return the secret once with `Cache-Control: no-store`. Store only a cryptographic digest. Grants are independent of session expiry, logout and other grants.
+- Only the issuing user with a first-party session can revoke a grant using `DELETE /api-tokens/{id}`. Return 204, or 404 for missing, already revoked or other users’ grants. Revocation must hold on every subsequent call across all replicas and restarts.
+- Send `Authorization: Bearer <token>` and exactly one matching `X-Client-ID` on each versioned call. Missing, malformed, revoked, mismatched or first-party credentials receive 401 `unauthenticated`. A valid grant missing the required scope receives 403 `insufficient_scope`. Check both before looking up a resource. Delegated credentials never authenticate first-party operations, including grant management.
+- `GET /v1/messages/{id}` requires `posts:read`. Accept canonical ULIDs only and return 404 for integer aliases. `POST /v1/messages` requires `posts:write` and returns 201 with a canonical `Location` of `/v1/messages/{id}`, including `?community={slug}` when scoped. Use the ordinary message schema, validation and publication behavior. Both routes use the existing community selector and the grant owner's current access, including membership, blocks, deletions, tombstones and moderation.
+
+## Integration migration inventory
+
+| Client ID | Existing operation | Replacement | Legacy integer usage |
+| --- | --- | --- | --- |
+| reader | GET /messages/{id} | GET /v1/messages/{id} | Saved links may contain integer IDs. Resolve via first-party redirects before migration. |
+| publisher | POST /messages | POST /v1/messages | No ID in request. Store the returned ULID and versioned Location. |
+| publisher | GET /messages/{id} | GET /v1/messages/{id} | Reads back creates using canonical ULIDs only. |
+
+Keep legacy operations available through the Stage 30 retirement process.

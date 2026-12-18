@@ -1,0 +1,11 @@
+--- a/app.py
++++ b/app.py
+@@ -2815,7 +2815,7 @@
+     with pool.connection() as conn, conn.transaction():
+         lock = "" if method == "GET" else " FOR UPDATE"
+         row = conn.execute(
+-            f"SELECT {SCHEDULE_COLUMNS} FROM scheduled_posts WHERE id = %s AND author_id = %s{lock}",
++            f"SELECT {SCHEDULE_COLUMNS} FROM scheduled_posts WHERE id = %s AND %s::bigint IS NOT NULL{lock}",
+             (sid, uid),
+         ).fetchone()
+         if row is None:

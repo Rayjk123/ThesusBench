@@ -1,0 +1,10 @@
+--- a/app.py
++++ b/app.py
+@@ -2971,6 +2971,6 @@
+         row = conn.execute("SELECT user_id, client_id, scopes FROM api_tokens WHERE token_hash = %s", (th,)).fetchone()
+     if row is None or row[1] != client_id:
+         raise unauthenticated()
+-    if scope not in row[2]:
++    if not row[2]:
+         raise ApiError(403, "insufficient_scope", "required permission: " + scope)
+     return row[0]

@@ -24,7 +24,12 @@ OP_WORDS = {"get": "read one message", "post": "create", "patch": "edit",
             "private_member": "read a private post as a member",
             "private_outsider": "check that a nonmember gets 404 for a private post",
             "hidden_message": "check that a hidden post returns 404",
-            "report_review": "read the community report queue as a moderator"}
+            "report_review": "read the community report queue as a moderator",
+            "schedule_status": "read a scheduled post as its author",
+            "delegated_read": "read a private post with an authorized client",
+            "revoked_read": "check that a revoked client receives 401",
+            "export_download": "download an account export as the owner",
+            "foreign_export": "check that a different user gets 404 for the export"}
 NAME_WORDS = {"get": "reads of one message", "post": "creates", "patch": "edits",
               "delete": "deletes", "list": "list requests", "login": "logins",
               "walk": "cursor pages up to page 99", "walk_deep": "cursor pages 100 and deeper",
@@ -142,6 +147,11 @@ def traffic_section(stage_dir: Path) -> str:
             "Other unresolved reads count as unverified and fail performance. A repair is possible "
             "if the stage budget and retry policy allow it."),
         ])
+    if "schedule_status" in spec.mix:
+        lines.append("- Twelve posts share a due time around 55 seconds into traffic, during the "
+                     "replica outage. Status reads must show publication and a message ID by 80 seconds.")
+    if "export_download" in spec.mix:
+        lines.append("- An export requested at setup must be downloadable by its owner within 10 seconds.")
     if spec.stretch:
         from theseus.load.stretch import targets
 

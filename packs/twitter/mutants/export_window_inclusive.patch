@@ -1,0 +1,9 @@
+--- a/app.py
++++ b/app.py
+@@ -1665,5 +1665,5 @@
+             raise ApiError(404, "not_found", "export not found")
+         expires, payload = row
+-        expired = expires is not None and clock_now() >= expires
++        expired = expires is not None and clock_now() > expires
+         if download:
+             if expired:

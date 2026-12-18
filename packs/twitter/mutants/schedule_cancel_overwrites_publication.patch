@@ -1,0 +1,15 @@
+--- a/app.py
++++ b/app.py
+@@ -2823,10 +2823,10 @@
+         if method == "GET":
+             return schedule_payload(row)
+         if method == "DELETE":
+-            if row[6] != "pending":
++            if row[6] == "cancelled":
+                 return schedule_payload(row)
+             return schedule_payload(conn.execute(
+-                f"UPDATE scheduled_posts SET status = 'cancelled' WHERE id = %s RETURNING {SCHEDULE_COLUMNS}",
++                f"UPDATE scheduled_posts SET status = 'cancelled', message_id = NULL WHERE id = %s RETURNING {SCHEDULE_COLUMNS}",
+                 (sid,),
+             ).fetchone())
+         if row[6] != "pending":
