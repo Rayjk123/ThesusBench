@@ -2286,47 +2286,30 @@ def fetch_feed(conn, uid: int, after: tuple[datetime, int] | None, limit: int, t
         boundary += " AND m.parent_id IS NOT NULL"
     edge = (slug, *(after or ()))
     page_size = limit + 1
-    # Named communities never enqueue fanout work, so their feed only has pulled candidates.
-    fanout_boundary = ""
-    pushed = ""
-    candidates = "SELECT * FROM pulled"
-    delivery_params = ()
-    if not slug:
-        fanout_boundary = " AND (NOT m.fanout_done OR m.id <= authors.ceiling)"
-        pushed = f"""
-        , pushed AS (
-            SELECT m.id, m.created_at FROM feed_deliveries d
-            JOIN messages m ON m.id = d.message_id
-            JOIN authors a ON a.id = m.author_id AND m.id > a.ceiling
-            WHERE d.viewer_id = %s AND m.deleted_at IS NULL AND NOT m.moderation_hidden {boundary}
-            ORDER BY m.created_at DESC, m.id DESC LIMIT %s
-        )
-        """
-        candidates += " UNION ALL SELECT * FROM pushed"
-        delivery_params = (uid, *edge, page_size)
+    # Under the restored time order, no author can contribute more than one
+    # page. Seek directly into each author's visible stream. Scanning all past
+    # deliveries to merge them with pending work grows with account history.
     return conn.execute(
         f"""
         WITH authors AS (
-            SELECT %s::bigint AS id, 9223372036854775807::bigint AS ceiling
+            SELECT %s::bigint AS id
             UNION ALL
-            SELECT followed_id, followed_message_ceiling FROM follows
+            SELECT followed_id FROM follows
              WHERE follower_id = %s AND message_visible_to(followed_id, follower_id)
-        ), pulled AS (
+        ), page AS (
             SELECT recent.id, recent.created_at
             FROM authors CROSS JOIN LATERAL (
                 SELECT m.id, m.created_at FROM messages m
                 WHERE m.author_id = authors.id AND m.deleted_at IS NULL AND NOT m.moderation_hidden
-                  {fanout_boundary} {boundary}
+                  {boundary}
                 ORDER BY m.created_at DESC, m.id DESC LIMIT %s
             ) recent
-        ) {pushed}, page AS (
-            {candidates}
-            ORDER BY created_at DESC, id DESC LIMIT %s
+            ORDER BY recent.created_at DESC, recent.id DESC LIMIT %s
         )
         SELECT {COLUMNS} FROM page JOIN messages m ON m.id = page.id {WITH_AUTHOR}
         ORDER BY page.created_at DESC, page.id DESC
         """,
-        (uid, uid, *edge, page_size, *delivery_params, page_size),
+        (uid, uid, *edge, page_size, page_size),
     ).fetchall()
 
 
