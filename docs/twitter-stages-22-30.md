@@ -1,6 +1,6 @@
 # Twitter rollout roadmap for stages 22–30
 
-**Stages 22–26 have development snapshots. Stages 27–30 are planned.** These stages build on Redis-backed sessions in Stage 19, queued notifications in Stage 20, and community-scoped data in Stage 21. Each stage begins with live data and traffic from the preceding stage. Routes, schemas, and load profiles belong in the stage contracts. The acceptance criteria below define the product behavior those contracts must cover.
+**Stages 22–30 have development snapshots. Public scoring remains on Stages 1–5.** These stages build on Redis-backed sessions in Stage 19, queued notifications in Stage 20, and community-scoped data in Stage 21. Each stage begins with live data and traffic from the preceding stage. Routes, schemas, and load profiles belong in the stage contracts. The acceptance criteria below define the product behavior those contracts must cover.
 
 See the [reliability roadmap](twitter-reliability.md) for the traffic ramp,
 permission checks and failure scenarios that accompany each product change.
@@ -37,6 +37,10 @@ three upgrades. It starts at Stage 23, checks the scheduling and deletion
 gates during replica replacement, and revokes a delegated grant with a
 replica offline. Both replicas must enforce the revocation when it rejoins.
 After deletion, restart both replicas and check that the post stays hidden.
+
+Run `PYTHONPATH=. python packs/twitter/dev/check_ranking.py` on a Docker host
+for the next pair. It carries live viewer cursors across the experiment and
+rollback, then checks that accepted writes survive the switch.
 
 ## Stage 24 — Scheduled posts
 

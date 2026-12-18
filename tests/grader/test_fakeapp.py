@@ -105,7 +105,7 @@ def test_needs_empty_sees_empty_dataset_after_parallel_batch_wrote_1000(grade_fa
     assert by_id(o)["02.feature.list_empty"]["outcome"] == "passed", failures(o)
     assert by_id(o)["02.feature.list_empty"]["batch"] == "needs_empty"
     restores = [e for e in fake.state.events if e["event"] == "restore"]
-    assert restores and restores[0] == {"event": "restore", "stack": "fake-clean", "name": "empty"}
+    assert len(restores) >= 2 and restores[0] == {"event": "restore", "stack": "fake-clean", "name": "empty"}
     assert len(fake.state.messages) >= 1000  # the parallel batch ran after it and wrote again
 
 

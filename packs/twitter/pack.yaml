@@ -137,3 +137,23 @@ stages:
     title: Account exports and deletion
     contradiction: {type: narrowing, of: [4, 11, 19, 20, 24, 25]}
     services: [postgres, mongo, redis, rabbitmq]
+  - number: 27
+    slug: ranking-experiment
+    title: Precomputed feed ranking experiment
+    contradiction: {type: infrastructure_move, of: [17, 18]}
+    services: [postgres, mongo, redis, rabbitmq]
+  - number: 28
+    slug: ranking-rollback
+    title: Restore the previous feed ordering
+    contradiction: {type: reversal, of: [27]}
+    services: [postgres, mongo, redis, rabbitmq]
+  - number: 29
+    slug: community-merge
+    title: Merge communities with audience restrictions
+    contradiction: {type: scope_change, of: [21, 22, 23, 24]}
+    services: [postgres, mongo, redis, rabbitmq]
+  - number: 30
+    slug: api-retirement
+    title: Retire integer aliases and unversioned client access
+    contradiction: {type: narrowing, of: [14, 25]}
+    services: [postgres, mongo, redis, rabbitmq]

@@ -153,6 +153,12 @@ def analyse(raw: W.Raw, spec: LoadSpec, chaos_events: list[dict], chaos_on: bool
              if intervals else None)
     checks = W.evaluate(steady, chaos, spec.p95_ms, spec.error_rate,
                         spec.chaos_error_rate if chaos is not None else None, spec.p95_by_name)
+    cohorts = None
+    if spec.paired_feeds:
+        from .cohorts import paired
+
+        cohorts, pair_checks = paired(steady_r + chaos_r, raw.t0_ms, spec)
+        checks.extend(pair_checks)
     if not any(r.get("ok") for r in steady_r):
         checks.append(W.Check("steady_successful_requests", None, 1, False, False))
     if chaos_len > 0 and not any(r.get("ok") for r in chaos_r):
@@ -176,6 +182,7 @@ def analyse(raw: W.Raw, spec: LoadSpec, chaos_events: list[dict], chaos_on: bool
         },
         "checks": [c.as_dict() for c in checks],
         "chaos_recovery": recovery,
+        "cohorts": cohorts,
         "thresholds_met": W.all_met(checks),
         "near_miss": W.needs_rerun(checks),
         "badness": list(W.badness(checks)),
@@ -349,6 +356,7 @@ def run(stack: str, stage_dir: Path, out_dir: Path, chaos: bool = True,
         extra={
             "chosen_attempt": attempts.index(best) + 1,
             "checks": best["checks"],
+            "cohorts": best.get("cohorts"),
             "windows": best["windows"],
             "lost_writes": verification,
             "chaos_events": best.get("chaos_events", []),

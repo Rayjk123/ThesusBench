@@ -8,7 +8,7 @@ within the same revision, hardware class and attempt budget.
 
 ## Stretch targets
 
-All 26 development stages opt into `stretch: v1` in their load files. The
+All 30 development stages opt into `stretch: v1` in their load files. The
 generated ticket lists exact targets before the agent starts. Required still
 means the stage passed. Advanced earns one point and Exceptional earns two
 points total. Each tier requires every applicable limit in its column.
@@ -63,11 +63,33 @@ read fails performance grading.
 | 24 | 357 | Only owners see schedules, publication rechecks permissions | Lose a replica while twelve posts come due together |
 | 25 | 360 | Compare active and revoked grants for private reads | Check delegated access while a replica is down and after it rejoins |
 | 26 | 363 | Owner export download and non-owner denial | Repeat the outage under export, delegated and scheduling traffic |
+| 27 | 366 | Check current visibility on experiment cursors | Compare matched groups through a replica outage |
+| 28 | 366 | Reject experiment cursors and preserve prior walks | Repeat the Stage 27 workload after rollback |
+| 29 | 369 | Enforce both approvals, bans and imported private audiences | Read original links after a merge while a replica is down |
+| 30 | 372 | Require client migration evidence and enforce retired aliases | Restart after retirement and check pending work |
 
-The initial ramp keeps the 300 requests per second target at Stage 5. Every
-later stage adds 3 requests per second through Stage 26. The endpoint mix,
-data volume and work per request change too. A doubling of target traffic
-does not imply a doubling of difficulty.
+From Stage 5 onward, the target rises by three requests per second at each
+upgrade except the matched rollback. The workload mix and data volume also
+change. Stages 27 and 28 increase ranked feed traffic from 11% to 20%.
+Both use the same deterministic operation schedule, viewer assignments and
+outage timing. Each stage creates fresh viewers and content against live data.
+
+### Comparing ranking and rollback
+
+Each viewer follows one celebrity and two smaller authors. Before the load
+starts, both viewers must see the same new celebrity post exactly once in
+ranked and chronological feeds within five seconds of acknowledgement.
+After warmup, divide the spike into three consecutive 35-second paired trials.
+These are windows in one run. The second window includes the outage.
+In every window each group must have nonempty feed observations and meet both
+p95 budgets, 50 ms for feed reads and 200 ms for celebrity writes. The same
+celebrity receives writes from both groups at equal scheduled rates.
+
+The HTML report gives the median of the three experiment-minus-control feed
+p95 differences. Positive means slower for the experiment group. Each row
+includes errors and the fraction of observed first-page entries written by
+the two smaller authors. That fraction is descriptive. The product decision
+to roll back applies regardless of the measured difference.
 
 ## What fails a stage
 
@@ -94,7 +116,7 @@ outage responses during shutdown through Redis readiness are exempt from
 the error budget. A new authenticated request must succeed within 15 seconds
 of restart. Normal error limits still apply to steady traffic.
 
-Stage 1 requires recovery within the scenario. Stages 18 and 23–26 require
+Stage 1 requires recovery within the scenario. Stages 18 and 23–30 require
 recovery in under 15 seconds after a restart request. At Stage 20 RabbitMQ
 has a 30-second recovery budget. This measures broker readiness and the
 return of successful API traffic. Separate tests check that queued actions
@@ -136,21 +158,11 @@ These are individual calibration observations. They do not measure model
 performance or qualify a full release. The [release checklist](release-readiness.md)
 requires independent continuous runs on the declared hardware.
 
-## Planned checks for Stages 27–30
+## Further fault coverage
 
-These are design targets. Set exact rates and deadlines after measuring the
-reference on the declared runner. Preserve direct comparisons where a rollback
-needs the same workload. Keep previously introduced checks active unless the
-new ticket explicitly retires the behavior.
-
-| Stage | Load plan | Permission check | Fault and recovery evidence |
-| --- | --- | --- | --- |
-| 27 · Ranking experiment | Add a repeatable spike over the steady baseline | Filter blocked and private content in precomputed results | Stop a ranking worker. Measure freshness and backlog recovery. |
-| 28 · Rollback | Replay the Stage 27 trace and cohort | Recheck visibility with existing cursors | Roll back ranking while writes continue. Verify order and accepted writes. |
-| 29 · Community merge | Mix old links and merged community traffic | Reconcile membership and moderator permissions | Interrupt the migration and resume without duplicate or exposed content. |
-| 30 · API retirement | Exercise both old clients and current traffic | Keep retired paths closed and current scopes enforced | Replace a replica during cutover. Verify old routes stay retired and current writes survive. |
-
-Before enabling a new scenario, publish the expected client behavior and
-budgets, test the reference, demonstrate a specific broken implementation
-fails for the intended reason, and record the evidence. See the
-[product rollout plan](twitter-stages-22-30.md) and [release gates](release-readiness.md).
+The current outage targets a replica. Extend these drills with a dedicated
+ranking worker backlog, interruption during the merge transaction, and
+replica replacement at the exact legacy cutover. Keep these separate from
+the existing restart and concurrent approval checks until each drill has a
+reproducible failure case. See the [product rollout plan](twitter-stages-22-30.md)
+and [release gates](release-readiness.md).

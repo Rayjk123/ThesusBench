@@ -1,0 +1,9 @@
+--- a/app.py
++++ b/app.py
+@@ -3440,5 +3440,5 @@
+         create = method == "POST" and path in {"/messages", "/v1/messages"}
+         read = method == "GET" and match and not match[3]
+-        alias = match and ID_RE.fullmatch(match[2])
++        alias = match and not match[3] and ID_RE.fullmatch(match[2])
+         if not (alias or create or read):
+             return await self.inner(scope, receive, send)

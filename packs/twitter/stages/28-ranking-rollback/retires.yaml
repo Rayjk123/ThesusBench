@@ -1,0 +1,3 @@
+retires:
+  - 27.feature.experiment_order
+reason: Stage 28 withdraws the follower boost from every experiment viewer.

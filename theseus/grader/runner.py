@@ -165,6 +165,13 @@ def grade(
                           f"(pytest exit {rc}); see {log}")
 
     run("needs_empty", ["--theseus-restore", "-p", "no:xdist"])
+    if batches["needs_empty"] and (batches["parallel"] or batches["serial"]):
+        # A test may permanently retire a route. Do not leak that cutover into other batches.
+        try:
+            adapter.restore(eps["stack"], "empty")
+            adapter.wait_healthy(eps["stack"])
+        except Exception as e:  # noqa: BLE001
+            errors.append(f"restore after needs_empty failed: {type(e).__name__}: {e}")
     par = ["-n", str(workers)] if workers > 1 and len(batches["parallel"]) > 1 else ["-p", "no:xdist"]
     run("parallel", par)
     run("serial", ["-p", "no:xdist"])

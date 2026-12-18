@@ -58,6 +58,7 @@ def build(run_dir: Path) -> dict[str, Any]:
                 has_usd = True
         stages.append({
             "delivery": r.get("delivery"), "stretch": r.get("stretch"),
+            "cohorts": (measurement.get("extra") or {}).get("cohorts"),
             "chaos_recovery": (measurement.get("extra") or {}).get("chaos_recovery") or [],
             "stage": n, "verdict": r.get("verdict"), "commit": r.get("commit"), "deploy": r.get("deploy") or {},
             "functional_verdict": r.get("functional_verdict"), "performance_verdict": r.get("performance_verdict"),
@@ -171,6 +172,18 @@ code{font-size:12px}details{margin:6px 0}
 <td>{{ event.get('outage_requests', '–') }}</td><td>{{ event.get('health_recovery_s', '–') }}</td>
 <td>{{ event.get('recovery_s', '–') }}</td></tr>{% endfor %}
 </table></div>
+{% endfor %}
+{% for st in r.stages if st.cohorts %}
+<h2>Stage {{ st.stage }} · Paired ranking trials</h2>
+<p>Median feed p95 difference (experiment minus control) {{ st.cohorts.median_difference_ms }} ms.</p>
+<table><tr><th>Trial</th><th>Cohort</th><th>Feed p95 (ms)</th><th>Celebrity write p95 (ms)</th>
+<th>Small author share</th><th>Errors / requests</th></tr>
+{% for pair in st.cohorts.trials %}{% set trial = loop.index %}
+{% for group, stats in pair.items() %}
+<tr><td>{{ trial }}</td><td>{{ group }}</td><td>{{ stats.feed_p95_ms }}</td><td>{{ stats.celebrity_post_p95_ms }}</td>
+<td>{{ "%.2f%%"|format(100 * stats.small_share) if stats.small_share is not none else "–" }}</td>
+<td>{{ stats.errors }} / {{ stats.requests }}</td></tr>
+{% endfor %}{% endfor %}</table>
 {% endfor %}
 {% for st in r.stages if st.delivery %}
 <h2>Stage {{ st.stage }} · Celebrity delivery</h2>

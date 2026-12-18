@@ -406,3 +406,21 @@
   base: '26'
   expect_failing:
   - 26.feature.export_contents_and_exact_expiry
+- name: rank_no_boost
+  base: '27'
+  expect_failing: [27.feature.experiment_order]
+- name: rollback_replies_first
+  base: '28'
+  expect_failing: [28.feature.restored_order]
+- name: merge_single_owner
+  base: '29'
+  expect_failing: [29.feature.merge_requires_both_owners]
+- name: merge_private_leak
+  base: '29'
+  expect_failing: [29.security.imported_audience]
+- name: retirement_early
+  base: '30'
+  expect_failing: [30.feature.retirement_windows]
+- name: retirement_nested
+  base: '30'
+  expect_failing: [30.security.retirement_aliases]
