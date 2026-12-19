@@ -120,8 +120,15 @@ def gateway_conf(spec: StackSpec) -> str:
         targets[r] = f"{r}:{E.APP_PORT}"
     for name, target in targets.items():
         u = "u_" + name.replace("-", "_")
-        ups.append(f"    upstream {u} {{ zone {u} 64k; server {target} resolve; }}")
-        servers.append(f"    server {{ listen __PUB_IP__:{_gw_port(name)}; proxy_pass {u}; "
+        if name in ("postgres", "mongo"):
+            # Resolve the grader's database destination on demand. During a full
+            # restart Docker temporarily removes these records. A background
+            # upstream resolver can retain an unavailable peer after recovery.
+            route = f"set ${u} {target}; resolver_timeout 2s; proxy_pass ${u};"
+        else:
+            ups.append(f"    upstream {u} {{ zone {u} 64k; server {target} resolve; }}")
+            route = f"proxy_pass {u};"
+        servers.append(f"    server {{ listen __PUB_IP__:{_gw_port(name)}; {route} "
                        f"proxy_connect_timeout 2s; proxy_timeout 1h; }}")
     ctl = ""
     if spec.control_api_port:

@@ -96,11 +96,25 @@ def test_one_transport_failure_keeps_surviving_replica_available(stack):
         s.undrain(stack, spec)
 
 
+def _check_grader_database_routes(stack):
+    # The shell helpers use docker exec, which bypasses the grader's gateway.
+    import psycopg
+    import pymongo
+
+    ep = api.endpoints(stack)
+    with psycopg.connect(ep["postgres_dsn"], connect_timeout=5) as conn:
+        assert conn.execute("SELECT v FROM t_restart").fetchone() == ("kept",)
+    with pymongo.MongoClient(ep["mongo_url"], serverSelectionTimeoutMS=5000) as client:
+        assert client.get_default_database().t_restart.find_one({"v": "kept"}) is not None
+
+
 def test_restart_all_keeps_data(stack):
     psql(stack, "CREATE TABLE IF NOT EXISTS t_restart (v text); INSERT INTO t_restart VALUES ('kept');")
     mongo(stack, "db.t_restart.insertOne({v: 'kept'})")
     before = {r["Names"]: r["ID"] for r in d.ps(stack)}
+    _check_grader_database_routes(stack)
     api.restart_all(stack)
+    _check_grader_database_routes(stack)
     assert psql(stack, "SELECT v FROM t_restart") == "kept"
     assert "kept" in mongo(stack, "db.t_restart.findOne().v")
     assert {r["Names"]: r["ID"] for r in d.ps(stack)} == before  # restarted, not recreated
