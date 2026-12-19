@@ -1,0 +1,26 @@
+name: keel
+description: Keel with native tools through the local Ollama proxy. Unofficial.
+install: {}
+command:
+  ["env", "MODEL={model}", "node", "--experimental-strip-types", "/opt/keel/agent.ts", "{prompt}"]
+model: qwen3-coder:30b
+model_api:
+  provider: openai
+  host: host.docker.internal:11434
+  base_url_env: BASE_URL
+  base_url_path: /v1
+  placeholder_env: { API_KEY: "theseus-proxy" }
+credentials: []
+env: { FEATURES: "all", MAX_STEPS: "200" }
+usage_parser: none
+resources: { cpus: 2, memory: 4g, pids: 2048 }
+check:
+  command:
+    - env
+    - MODEL={model}
+    - MAX_STEPS=6
+    - sh
+    - -ec
+    - |
+      node --experimental-strip-types /opt/keel/agent.ts 'Use a tool to write the exact text OK into a file named keel-check.txt in the current directory. Then finish.'
+      test "$(cat keel-check.txt)" = OK

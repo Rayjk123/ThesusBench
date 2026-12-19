@@ -24,6 +24,8 @@ Config (environment, none of it secret):
   BUDGET_TOKENS   optional int (input + cache_read + cache_write + output, cumulative)
   BUDGET_USD      optional float
   OUT_DIR         default /out
+  LOCAL_MODEL     pin local requests to this model and POST /v1/responses
+  LOCAL_CHAT      1 selects POST /v1/chat/completions instead for Keel
   ALLOWED_PREFIXES comma list, default "/v1/"
   OAUTH_BETA      anthropic-beta value added for subscription tokens (default oauth-2025-04-20)
 """
@@ -68,6 +70,7 @@ class Config:
     allowed_prefixes: tuple[str, ...] = ("/v1/",)
     oauth_beta: str = "oauth-2025-04-20"
     local_model: str | None = None
+    local_chat: bool = False
 
     @classmethod
     def from_env(cls, env: dict[str, str] | None = None) -> "Config":
@@ -86,6 +89,7 @@ class Config:
             allowed_prefixes=tuple(p for p in e.get("ALLOWED_PREFIXES", "/v1/").split(",") if p),
             oauth_beta=e.get("OAUTH_BETA", "oauth-2025-04-20").strip(),
             local_model=e.get("LOCAL_MODEL"),
+            local_chat=e.get("LOCAL_CHAT") == "1",
         )
 
 
@@ -269,6 +273,18 @@ class Meter:
         self._check()
 
 
+def _keel_request_allowed(body: dict[str, Any]) -> bool:
+    # Keel declares function tools for execution inside the agent sandbox.
+    if body.keys() - {"model", "messages", "tools", "stream", "stream_options", "reasoning_effort"}:
+        return False
+    tools = body.get("tools", [])
+    return isinstance(tools, list) and all(
+        isinstance(tool, dict) and tool.keys() == {"type", "function"}
+        and tool["type"] == "function" and isinstance(tool["function"], dict)
+        for tool in tools
+    )
+
+
 def _local_tools_allowed(tools: Any) -> bool:
     if not isinstance(tools, list):
         return False
@@ -331,7 +347,8 @@ def make_app(cfg: Config | None = None, transport: httpx.AsyncBaseTransport | No
     async def proxy(request: Request) -> Response:
         t0 = time.monotonic()
         path = request.url.path
-        local_path_allowed = path == "/v1/responses" and request.method == "POST" and not request.url.query
+        local_path = "/v1/chat/completions" if cfg.local_chat else "/v1/responses"
+        local_path_allowed = path == local_path and request.method == "POST" and not request.url.query
         if (cfg.local_model is not None and not local_path_allowed) or not any(
             path.startswith(p) for p in cfg.allowed_prefixes
         ):
@@ -356,10 +373,15 @@ def make_app(cfg: Config | None = None, transport: httpx.AsyncBaseTransport | No
             except ValueError:
                 pass
         if cfg.local_model is not None:
-            tools = j.get("tools", []) if isinstance(j, dict) else []
-            if req_model != cfg.local_model or not _local_tools_allowed(tools):
+            allowed = isinstance(j, dict) and (
+                _keel_request_allowed(j) if cfg.local_chat else _local_tools_allowed(j.get("tools", []))
+            )
+            if req_model != cfg.local_model or not allowed:
                 return _err(403, "permission_error", "Only the selected local model and client-side tools are allowed.",
                             cfg.provider)
+            if cfg.local_chat:
+                # Send exactly the validated object, even for duplicate JSON keys.
+                body = json.dumps(j).encode()
         if req_model and cfg.budget_usd is not None and price_for(cfg.prices, req_model) is None:
             log(method=request.method, path=path, status=400, model=req_model, note="unpriced model")
             return _err(400, "invalid_request_error",

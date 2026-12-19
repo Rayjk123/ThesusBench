@@ -25,8 +25,13 @@ PROXY_URL = "http://model-proxy:8090"
 # uses them is never official.
 UPSTREAM_ENV, UPSTREAM_NET_ENV = "THESEUS_MODEL_UPSTREAM", "THESEUS_MODEL_UPSTREAM_NETWORK"
 MODEL_ENV = "THESEUS_AGENT_MODEL"
-OLLAMA_PROFILE = "ollama"
+LOCAL_PROFILES = {"ollama", "keel"}
 OLLAMA_MARKER = Credential("OLLAMA_LOCAL", "local_endpoint", "no credential required", "ollama-proxy-marker")
+
+
+def _keel_failed(output: str) -> bool:
+    # Keel reports exhausted model retries as text and exits successfully.
+    return output.lstrip().startswith("stopped: the model request failed:")
 
 
 def render_prompt(workdir: str, control_api: str, lb: str) -> str:
@@ -75,7 +80,7 @@ def _write_result(out_dir: Path, r: AgentResult, extra: dict[str, Any] | None = 
 
 def run_container(profile: dict[str, Any], repo: Path, network: str, run: str, stage: int, budget: Budget,
                   out_dir: Path, prompt: str) -> AgentResult:
-    local = profile["name"] == OLLAMA_PROFILE
+    local = profile["name"] in LOCAL_PROFILES
     cred = OLLAMA_MARKER if local else resolve(profile)
     t0 = time.monotonic()
     if cred is None:
@@ -93,7 +98,12 @@ def run_container(profile: dict[str, Any], repo: Path, network: str, run: str, s
         except ValueError as exc:
             return _write_result(out_dir, AgentResult("error", 0.0, None, None, None, None, None, False, str(exc)))
         upstream, extra_nets = ollama.UPSTREAM, ()
-    agent_img = images.ensure_agent_image(profile)
+    if profile["name"] == "keel":
+        snapshot = images.keel_snapshot()
+        agent_img = images.ensure_keel_image(snapshot)
+        local_model["keel_commit"] = snapshot[0]
+    else:
+        agent_img = images.ensure_agent_image(profile)
     agent_image_id = d.image_id(agent_img)
     tag = f"{run}-s{stage:02d}"
     proxy = proxyctl.start(f"{tag}-model-proxy", network, profile, cred, out_dir,
@@ -134,6 +144,8 @@ def run_container(profile: dict[str, Any], repo: Path, network: str, run: str, s
         d.run(["rm", "-f", name], check=False, timeout=60)
         proxyctl.stop(proxy)
     m = proxyctl.meter_totals(out_dir)
+    if profile["name"] == "keel" and stopped == "done" and _keel_failed(transcript.read_text(errors="replace")):
+        stopped, msg = "error", "Keel stopped after a model request failed"
     r = AgentResult(stopped, round(time.monotonic() - t0, 1), m["input"] + m["cache_read"] + m["cache_write"],
                     m["output"], m["usd"] if not m["unpriced"] else None, cred.kind, transcript,
                     official=upstream is None, message=msg)
@@ -146,7 +158,7 @@ def run_host(profile: dict[str, Any], repo: Path, stage: int, budget: Budget, ou
              prompt: str) -> AgentResult:
     """--unsandboxed: the profile's command on this machine, loading only the repo's own
     settings (profile `host` section). No proxy: cost comes from the usage parser."""
-    if profile["name"] == OLLAMA_PROFILE:
+    if profile["name"] in LOCAL_PROFILES:
         return _write_result(out_dir, AgentResult("error", 0.0, None, None, None, None, None, False,
                                                   "Use the container runner for the local Ollama profile."))
     t0 = time.monotonic()
@@ -192,7 +204,7 @@ def check(agent: str) -> tuple[bool, str]:
     from theseus.env.stack import runs_dir
 
     profile = load(agent)
-    local = agent == OLLAMA_PROFILE
+    local = profile["name"] in LOCAL_PROFILES
     cred = OLLAMA_MARKER if local else resolve(profile)
     if cred is None:
         return False, missing_message(profile)
@@ -239,6 +251,8 @@ def check(agent: str) -> tuple[bool, str]:
     ok_reqs = m["requests"] - m["errors"]
     reported = usage.reported_in_output(profile.get("usage_parser", "none"), p.stdout)
     ok = p.returncode == 0 and ok_reqs >= 1
+    if profile["name"] == "keel":
+        ok = ok and not _keel_failed(p.stdout) and m["output"] > 0
     detail = (f"credential kind {cred.kind} (from {cred.source}); model {model}; {m['requests']} request(s) through "
               f"the proxy, {m['errors']} error(s); metered input={m['input']} cache_read={m['cache_read']} "
               f"cache_write={m['cache_write']} output={m['output']} usd={m['usd']}")
