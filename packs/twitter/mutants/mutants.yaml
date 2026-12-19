@@ -424,3 +424,12 @@
 - name: retirement_nested
   base: '30'
   expect_failing: [30.security.retirement_aliases]
+- name: same_body_keeps_timestamp
+  base: '01'
+  expect_failing: [01.feature.same_body_patch_still_updates]
+- name: prev_link_requires_full_page
+  base: '03'
+  expect_failing: [03.feature.links_past_the_end]
+- name: user_lookup_before_offset
+  base: '05'
+  expect_failing: [05.retirement.offset_checked_first]

@@ -21,6 +21,7 @@ from theseus.env import dockercli
 from theseus.env.stack import runs_dir
 from theseus.grader.results import MIN_PASS_RATE, apply_verdict, evidence_problems, is_security_test
 from theseus.orchestrator.lifecycle import horizon
+from theseus.report import efficiency
 from theseus.orchestrator.provenance import ROOT, inputs
 
 app = typer.Typer(no_args_is_help=True, add_completion=False)
@@ -358,6 +359,8 @@ def _submissions(rdir: Path, n: int, verdict: str, system: dict, meta: dict, ret
         if (item["attempt"] != i or item["verdict"] != expected or item["commit"] != summary["commit"]
                 or any(item.get(key) != summary.get(key) for key in COMPONENTS)):
             issues.append(f"Stage {n} attempt {i} does not match its evidence")
+        if "usage" in item and efficiency._usage(item["usage"]) != efficiency._usage(summary["cost"] or {}):
+            issues.append(f"Stage {n} attempt {i} usage disagrees with its result")
         summary["attempt"] = i
         audited.append((summary, issues))
     return audited
@@ -421,11 +424,24 @@ def _attempt(root: Path, trial: dict, doc: dict, digest: str, system: dict) -> d
                         or meta.get("retries_used") != used):
             problems.append("Repair counts or first-attempt score disagree with the archived submissions.")
         if not problems:
+            out["efficiency"] = efficiency.build(rdir)
             out["status"] = "scored"
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
         # Keep raw logs local. Exceptions can include provider messages or paths.
         out["problems"].append(f"Could not read complete trial evidence ({type(error).__name__}).")
     return out
+
+
+def effort_medians(trials: list[dict]) -> dict:
+    """Each trajectory contributes at most one observation per metric."""
+    summary = {}
+    for section in ("total", "repair", "per_success"):
+        summary[section] = {}
+        for meter in efficiency.METERS:
+            observed = [row["efficiency"][section][meter] for row in trials
+                        if row.get("status") == "scored" and row["efficiency"][section][meter] is not None]
+            summary[section][meter] = {"median": median(observed) if observed else None, "n": len(observed)}
+    return summary
 
 
 def _report(root: Path, doc: dict, digest: str) -> dict:
@@ -447,6 +463,7 @@ def _report(root: Path, doc: dict, digest: str) -> dict:
         aggregates[system_id] = {
             "planned": len(group), "scored": len(valid), "invalid": sum(a["status"] == "invalid" for a in group),
             "pending": sum(a["status"] == "pending" for a in group),
+            "efficiency": effort_medians(valid),
             "median_horizon": median(scores) if scores else None,
             "median_first_attempt_horizon": median(a["first_attempt_horizon"] for a in valid) if valid else None,
             "retries_used": sum(a["retries_used"] for a in valid),
