@@ -155,7 +155,8 @@ def test_ollama_preflight_checks_local_digest(monkeypatch):
         ollama.inspect_model("remote:latest")
 
 
-def test_ollama_agent_check_prefers_local_route_even_with_test_overrides(monkeypatch, tmp_path):
+@pytest.mark.parametrize("local_name", ["ollama", "keel"])
+def test_agent_check_prefers_local_route_even_with_test_overrides(monkeypatch, tmp_path, local_name):
     monkeypatch.setenv(runner.UPSTREAM_ENV, "http://fake-upstream")
     monkeypatch.setenv(runner.UPSTREAM_NET_ENV, "fake-net")
     monkeypatch.setenv("THESEUS_CHECK_MODEL", "devstral:24b")
@@ -174,8 +175,8 @@ def test_ollama_agent_check_prefers_local_route_even_with_test_overrides(monkeyp
         "requests": 1, "errors": 0, "input": 20, "output": 2, "cache_read": 0, "cache_write": 0, "usd": 0,
     })
     monkeypatch.setattr(runner.d, "run", lambda *args, **kwargs: subprocess.CompletedProcess([], 0, "", ""))
-    assert profiles.load("ollama")["credentials"] == []
-    ok, summary = runner.check("ollama")
+    assert profiles.load(local_name)["credentials"] == []
+    ok, summary = runner.check(local_name)
     assert ok and "devstral:24b" in summary
 
 
