@@ -106,3 +106,62 @@ complete files to the candidate and records the raw response and model digest
 in the stage's private evidence. Each model receives the same generation
 settings. These external-agent results are unofficial and use a different
 scaffold from the local Codex runs.
+
+## Implementation effort
+
+Read `efficiency` in `report.json` or open `report.html`. Horizon remains the
+primary score. Compare effort at the same stage and budget. An early failure
+can make an entire run look cheap.
+
+- `total` includes failed submissions, retries and recorded interruptions.
+  `wall_seconds` measures agent time, excluding deployment and grading.
+  Tokens combine recorded input and output. USD comes from the run meter.
+  A missing measurement makes that total unknown. A measured zero stays zero.
+  Reference replay time does not estimate human implementation time.
+- `repair` counts work after the first submission. `repair_frequency` is the share
+  of attempted stages that reached a retry, whether or not the repair worked.
+  `per_success` divides all effort by passed stages and is unknown with no passes.
+- `regression_frequency` counts submissions with at least one failed regression
+  divided by submissions with executed regression tests. An allowed failure can
+  count even on a passing stage.
+- `stages` includes Git source changes from the initial ticket to the last submission.
+  Each attempt also has a diff against its own ticket. Rewrite fraction divides
+  deleted lines by initial source lines. Moves count as deletion and addition.
+  Missing history or an empty baseline leaves the fraction unknown.
+- Comparison summaries report a median and observation count for each meter
+  across scored trajectories. Check the observation counts before comparing.
+
+## Replication protocol
+
+Use fresh run IDs for three independent reference runs with ledger seeds 1, 2
+and 3. Keep load, persistence, rollout and chaos checks enabled. Stop each run
+at the first failing stage and preserve the evidence. A restored checkpoint
+is useful for diagnosis and does not count as another fresh trajectory.
+
+```bash
+uv run --locked theseus run twitter --agent reference --stages 1-30 --seed 1 --run-id fresh30-01
+```
+
+For a separate Linux host, dispatch **Reference replication** or include
+`[reference]` in the title when opening a same-repository pull request.
+The workflow uses seed 1, records its machine configuration and uploads partial
+evidence on failure. A timeout leaves subsequent stages unmeasured.
+
+For local pilots, use installed Ollama models only. Alternate model order across
+the three ledger seeds. The ledger seed controls benchmark data, not model sampling.
+Each stage shares eight minutes and 100,000 tokens across up to three submissions.
+The zero dollar flag disables the dollar cap. Local execution depends on using
+the Ollama profile with a local model. Never substitute a paid profile here.
+
+```bash
+uv run --locked theseus run twitter --agent ollama --model qwen3-coder:30b --seed 1 \
+  --minutes 8 --tokens 100000 --usd 0 --retries 2 --stages 1-5 --run-id local-qwen-own-01
+uv run --locked theseus run twitter --agent ollama --model qwen3-coder:30b --seed 1 \
+  --minutes 8 --tokens 100000 --usd 0 --retries 2 --stages 2 --from 2 --build-reference --run-id local-qwen-fork-01
+```
+
+Repeat with devstral:24b and distinct IDs. Compare Stage 2 only for matched
+pairs where the continuous agent actually reached it. A fork alone measures
+work on reference code. Exclude transport, tool integration and runner failures
+from model rankings and report them separately. These public practice pilots
+are outside the audited provider comparison.

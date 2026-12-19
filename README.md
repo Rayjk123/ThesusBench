@@ -32,6 +32,10 @@ people are still using it.
 
 ## Results
 
+[Implementation effort and replication](docs/model-comparisons.md#implementation-effort)
+covers tokens, agent time, measured cost, retry work, regressions and source changes.
+These diagnostics leave the stage score unchanged.
+
 ### Extended Twitter trial · 18 stages
 
 GPT-6.2 Sol passed **14 consecutive stages** in one unofficial continuous run.
