@@ -9,6 +9,8 @@ from typing import Any
 
 import jinja2
 
+from theseus.report import efficiency
+
 SUITES = ("feature", "regression", "retirement", "persistence", "security")
 
 
@@ -102,7 +104,7 @@ def build(run_dir: Path) -> dict[str, Any]:
         "flags": {k: meta.get(k) for k in ("no_seed", "no_load", "keep_going", "unsandboxed")},
         "fork_base": meta.get("fork_base"), "stopped_early": meta.get("stopped_early"),
         "started": meta.get("started"), "finished": meta.get("finished"),
-        "cost_total": totals, "stages": stages, "generated": time.time(),
+        "efficiency": efficiency.build(run_dir), "cost_total": totals, "stages": stages, "generated": time.time(),
     }
 
 
@@ -136,9 +138,11 @@ code{font-size:12px}details{margin:6px 0}
 {% if r.stretch_points is not none %}
 <div class="kpi"><span class="muted">Stretch bonus</span><b>+{{ r.stretch_points }}</b></div>
 {% endif %}
-<div class="kpi"><span class="muted">Wall time</span><b>{{ "%.0f"|format(r.cost_total.wall_seconds) }} s</b></div>
-<div class="kpi"><span class="muted">Tokens in / out</span><b>{{ r.cost_total.tokens_in }} / {{ r.cost_total.tokens_out }}</b></div>
-<div class="kpi"><span class="muted">Cost</span><b>{% if r.cost_total.usd is not none %}${{ "%.4f"|format(r.cost_total.usd) }}{% else %}–{% endif %}</b></div>
+{% set eff = r.efficiency %}
+{% macro meter(value) %}{{ value if value is not none else "unknown" }}{% endmacro %}
+<div class="kpi"><span class="muted">Implementation time (s)</span><b>{{ meter(eff.total.wall_seconds) }}</b></div>
+<div class="kpi"><span class="muted">Tokens in / out</span><b>{{ meter(eff.total.tokens_in) }} / {{ meter(eff.total.tokens_out) }}</b></div>
+<div class="kpi"><span class="muted">Cost (USD)</span><b>{{ meter(eff.total.usd) }}</b></div>
 </div>
 {% if r.budget %}<p class="muted">Shared agent budget per stage
 {% for label, key in (("seconds", "wall_seconds"), ("USD", "usd"), ("tokens", "tokens")) if r.budget.get(key) is not none %}
@@ -146,6 +150,50 @@ code{font-size:12px}details{margin:6px 0}
 {% if r.stopped_early %}<p class="warn">{{ r.stopped_early }}</p>{% endif %}
 {% if r.fork_base %}<p class="muted">Forked from the stage {{ r.fork_base.stage }} reference checkpoint <code>{{ r.fork_base.checkpoint }}</code>.</p>{% endif %}
 
+<h2>Implementation efficiency</h2>
+<p class="muted">Includes failed and interrupted work. Repair overhead counts work after the first submission.
+{{ eff.stages_with_retries }} of {{ eff.stages|length }} stages used retries. Per successful change divides all effort by {{ eff.successful_changes }} passed stages.
+Regressions count submissions with failures among those that ran regression tests.</p>
+<div class="wrap"><table>
+<tr><th>Stage</th><th>Tokens</th><th>USD</th><th>Seconds</th><th>Repair tokens</th><th>Repair USD</th><th>Repair seconds</th><th>Regressions</th></tr>
+{% for name, row in eff.stages.items()|list + [("Total", eff)] %}
+<tr><td>{{ name }}</td>
+{% for used in (row.total, row.repair) %}{% for key in ("tokens", "usd", "wall_seconds") %}
+<td>{{ meter(used[key]) }}</td>{% endfor %}{% endfor %}
+<td>{% if row.regression_checks %}{{ row.regressions }} / {{ row.regression_checks }}{% else %}unknown{% endif %}</td></tr>
+{% endfor %}
+<tr><td>Per successful change</td>{% for key in ("tokens", "usd", "wall_seconds") %}
+<td>{{ meter(eff.per_success[key]) }}</td>{% endfor %}<td colspan="4"></td></tr>
+</table></div>
+<h3>Token breakdown</h3>
+<p class="muted">Budget tokens include cache reads. Input excluding reads includes cache writes.
+The total excluding reads adds output to that input. Missing cache data is unknown.</p>
+<div class="wrap"><table>
+<tr><th>Stage</th><th>Work</th><th>Cache reads</th><th>Input excluding reads</th><th>Output</th><th>Total excluding reads</th></tr>
+{% for name, row in eff.stages.items()|list + [("Total", eff)] %}
+{% set breakdown = [("All", row.total)] %}
+{% if name == "Total" or row.repair_attempted %}{% set breakdown = breakdown + [("Repair", row.repair)] %}{% endif %}
+{% if name == "Total" %}{% set breakdown = breakdown + [("Per successful change", row.per_success)] %}{% endif %}
+{% for label, used in breakdown %}
+<tr><td>{{ name }}</td><td>{{ label }}</td>
+{% for key in ("tokens_cache_read", "tokens_in_non_cache_read", "tokens_out", "tokens_non_cache_read") %}
+<td>{{ meter(used[key]) }}</td>{% endfor %}</tr>
+{% endfor %}
+{% endfor %}
+</table></div>
+<h2>Source changes</h2>
+<p class="muted">Each submission is compared with its ticket. Stage totals compare the final submission
+with the first ticket. Rewrite fraction is deleted lines divided by starting lines.</p>
+<div class="wrap"><table>
+<tr><th>Stage</th><th>Submission</th><th>Files</th><th>Added lines</th><th>Deleted lines</th><th>Starting lines</th><th>Rewrite fraction</th></tr>
+{% for name, row in eff.stages.items() %}
+{% for change in row.attempt_changes + [row.change] %}
+{% if loop.last or row.attempt_changes|length > 1 %}
+<tr><td>{{ name }}</td><td>{{ "Stage total" if loop.last else loop.index }}</td>
+{% for key in ("files", "added", "deleted", "baseline_lines", "rewrite_fraction") %}
+<td>{{ meter((change or {}).get(key)) }}</td>{% endfor %}</tr>
+{% endif %}{% endfor %}{% endfor %}
+</table></div>
 <h2>Stages</h2><div class="wrap"><table>
 <tr><th>Stage</th><th>Overall verdict</th><th>Functional verdict</th><th>Performance verdict</th>
 {% if r.stretch_points is not none %}<th>Stretch tier</th>{% endif %}
@@ -204,7 +252,7 @@ sampled followers received the post in both feed orders within {{ st.delivery.de
 Interrupted submissions retained in the JSON report · {{ r.interrupted_attempt_count }}
 </p>{% endif %}
 
-<h2>Load, code quality and cost</h2><div class="wrap"><table>
+<h2>Load, code quality and cost of final submission</h2><div class="wrap"><table>
 <tr><th>Stage</th><th>p95 ms</th><th>Error rate</th><th>Chaos error rate</th><th>Thresholds met</th><th>Confirmed lost writes</th><th>Unverified writes</th><th>Lost or unverified writes (legacy)</th><th>Erosion</th><th>Verbosity</th><th>LOC</th><th>Wall s</th><th>Tokens in</th><th>Tokens out</th><th>USD</th><th>Agent</th></tr>
 {% for st in r.stages %}{% set l = st.load or {} %}{% set q = st.static or {} %}{% set c = st.cost or {} %}<tr><td>{{ "%02d"|format(st.stage) }}</td>
 <td>{{ l.p95_ms if l.p95_ms is defined else "–" }}</td><td>{{ l.error_rate if l.error_rate is defined else "–" }}</td><td>{{ l.chaos_error_rate if l.chaos_error_rate is defined else "–" }}</td>

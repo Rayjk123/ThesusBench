@@ -89,7 +89,7 @@ def test_persistence_expect(n, stage_dir):
 
 def test_mutants_yaml_shape():
     mutants = yaml.safe_load((PACK / "mutants" / "mutants.yaml").read_text())
-    assert len(mutants) == 101
+    assert len(mutants) == 104
     stage_ids = {f"{n:02d}" for n, _ in STAGES}
     for m in mutants:
         assert {"name", "base", "expect_failing"} <= set(m) <= {"name", "base", "expect_failing", "caught_by"}

@@ -15,6 +15,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -54,7 +55,7 @@ def _pytest(args: list[str], env: dict[str, str], log: Path) -> int:
     with open(log, "ab") as f:
         f.write(("\n$ " + " ".join(args) + "\n").encode())
         f.flush()
-        p = subprocess.run(args, env=env, stdout=f, stderr=subprocess.STDOUT)
+        p = subprocess.run(args, check=False, env=env, stdout=f, stderr=subprocess.STDOUT)
     return p.returncode
 
 
@@ -142,6 +143,9 @@ def grade(
             return
         rp = work / f"{batch}.json"
         rp.unlink(missing_ok=True)
+        proxy_report = log.parent / f"{batch}-proxy.json"
+        proxy_report.unlink(missing_ok=True)
+        started = int(time.time())
         rc = _pytest([*base, "--theseus-batch", batch, "--theseus-records", str(rp), *extra], env, log)
         if not rp.exists():
             errors.append(f"{batch} batch produced no records (pytest exit {rc}); see {log}")
@@ -155,6 +159,13 @@ def grade(
                 errors.append(e)
         got = {t["id"] for t in d["tests"]}
         records.extend(d["tests"])
+        # Capture proxy context before stack teardown. Keep it out of scores and feedback.
+        probe = getattr(adapter, "proxy_symptoms", None)
+        if probe and any(t["outcome"] == "failed" for t in d["tests"]):
+            symptoms = probe(eps["stack"], started)
+            proxy_report.write_text(json.dumps(symptoms, indent=2) + "\n")
+            with log.open("a") as f:
+                f.write(f"\n{batch} batch proxy symptoms {json.dumps(symptoms)}\n")
         lost = [t for t in batches[batch] if t["id"] not in got]
         for t in lost:
             records.append({**_stub(t), "outcome": "failed", "kind": "error",

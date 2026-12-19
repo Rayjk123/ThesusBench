@@ -1,0 +1,11 @@
+--- a/app.py
++++ b/app.py
+@@ -383,7 +383,7 @@
+     offset = parse_query_int(request, "offset", 0, MAX_OFFSET, 0)
+     items, total = await run_in_threadpool(db_list, limit, offset)
+     next_link = f"/messages?limit={limit}&offset={offset + limit}" if offset + limit < total else None
+-    prev_link = f"/messages?limit={limit}&offset={max(0, offset - limit)}" if offset > 0 else None
++    prev_link = f"/messages?limit={limit}&offset={max(0, offset - limit)}" if offset >= limit else None
+     return json_response({
+         "items": items,
+         "page": {"limit": limit, "offset": offset, "total": total},

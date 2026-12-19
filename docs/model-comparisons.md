@@ -106,3 +106,111 @@ complete files to the candidate and records the raw response and model digest
 in the stage's private evidence. Each model receives the same generation
 settings. These external-agent results are unofficial and use a different
 scaffold from the local Codex runs.
+
+## Implementation effort
+
+Read `efficiency` in `report.json` or open `report.html`. Horizon remains the
+primary score. Compare effort at the same stage and budget. An early failure
+can make an entire run look cheap.
+
+- `total` includes failed submissions, retries and recorded interruptions.
+  `wall_seconds` measures agent time, excluding deployment and grading.
+  Tokens combine recorded input and output. USD comes from the run meter.
+  A missing measurement makes that total unknown. A measured zero stays zero.
+  Reference replay time does not estimate human implementation time.
+- `repair` counts work after the first submission. `repair_frequency` is the share
+  of attempted stages that reached a retry, whether or not the repair worked.
+  `per_success` divides all effort by passed stages and is unknown with no passes.
+- `regression_frequency` counts submissions with at least one failed regression
+  divided by submissions with executed regression tests. An allowed failure can
+  count even on a passing stage.
+- `stages` includes Git source changes from the initial ticket to the last submission.
+  Each attempt also has a diff against its own ticket. Rewrite fraction divides
+  deleted lines by initial source lines. Moves count as deletion and addition.
+  Missing history or an empty baseline leaves the fraction unknown.
+- Comparison summaries report a median and observation count for each meter
+  across scored trajectories. Check the observation counts before comparing.
+
+## Replication protocol
+
+Use fresh run IDs for three independent reference runs with ledger seeds 1, 2
+and 3. Keep load, persistence, rollout and chaos checks enabled. Stop each run
+at the first failing stage and preserve the evidence. A restored checkpoint
+is useful for diagnosis and does not count as another fresh trajectory.
+
+```bash
+uv run --locked theseus run twitter --agent reference --stages 1-30 --seed 1 --run-id fresh30-01
+```
+
+For a separate Linux host, dispatch **Reference replication** or include
+`[reference]` in the title when opening a same-repository pull request. Further pushes also run the matrix.
+The workflow runs seeds 1–3 in separate jobs, records each host and uploads partial
+evidence on failure. A timeout leaves subsequent stages unmeasured.
+
+For local pilots, use installed Ollama models only. Alternate model order across
+the three ledger seeds. The ledger seed controls benchmark data, not model sampling.
+Each stage shares eight minutes and 100,000 tokens across up to three submissions.
+The zero dollar flag disables the dollar cap. Local execution depends on using
+the Ollama profile with a local model. Never substitute a paid profile here.
+
+```bash
+uv run --locked theseus run twitter --agent ollama --model qwen3-coder:30b --seed 1 \
+  --minutes 8 --tokens 100000 --usd 0 --retries 2 --stages 1-5 --run-id local-qwen-own-01
+uv run --locked theseus run twitter --agent ollama --model qwen3-coder:30b --seed 1 \
+  --minutes 8 --tokens 100000 --usd 0 --retries 2 --stages 2 --from 2 --build-reference --run-id local-qwen-fork-01
+```
+
+Repeat with devstral:24b and distinct IDs. Compare Stage 2 only for matched
+pairs where the continuous agent actually reached it. A fork alone measures
+work on reference code. Exclude transport, tool integration and runner failures
+from model rankings and report them separately. These public practice pilots
+are outside the audited provider comparison.
+
+## Separating tool compatibility from coding performance
+
+A model that describes a shell command in a text response may never change the
+repository. A working agent can also spend its entire budget reading context.
+Inspect the transcript, actual tool executions, Git changes and meter before
+interpreting a failure. A tool integration failure remains visible in the
+end-to-end results. Exclude it from coding-only rankings.
+
+The first twelve local pilots used the same tool interface and gross token
+limit. Each row sums three ledger seeds. No pilot passed. The Stage 2 pilots
+started from reference code because neither model reached it continuously.
+
+| Model and starting point | Gross tokens | Cached reads | Output | Gross less cached reads |
+| --- | ---: | ---: | ---: | ---: |
+| Qwen3-Coder 30B, Stage 1 | 325,591 | 279,287 | 5,402 | 46,304 |
+| Qwen3-Coder 30B, Stage 2 | 319,345 | 268,788 | 2,669 | 50,557 |
+| Devstral 24B, Stage 1 | 59,967 | 39,372 | 2,694 | 20,595 |
+| Devstral 24B, Stage 2 | 51,769 | 0 | 1,315 | 51,769 |
+
+Qwen reached the token limit in every trial. A response can cross the limit
+before the proxy stops the next request. Devstral emitted literal tool calls
+in every trial. These data do not establish which model writes better code.
+
+The report fields `tokens_cache_read`, `tokens_in_non_cache_read` and
+`tokens_non_cache_read` separate reads, input excluding reads and gross tokens
+minus reads. Cache writes stay in the latter two measures. Missing cache
+evidence leaves them unknown. The gross limit still applies to tool runs.
+A token count alone does not give a dollar price or normalize different tokenizers.
+
+### Matched file generation
+
+Run the following on an idle host with both local models installed.
+
+```bash
+uv run --locked python scripts/ollama-pair.py --prefix files --seed 1
+```
+
+Repeat with seeds 2 and 3 to alternate launch order. Stage 1 is the default.
+Use a distinct prefix and `--stages 1-5` for continuous pilots. Both models
+receive the same file format, ticket, tracked source, feedback policy, 32,768
+context setting, 8,000 output token limit per submission and eight minutes
+across up to three submissions. Each returns complete files with no shell.
+The helper checks paths and the local model manifest. Reports include local
+prompt and generation counts where available. Ollama supplies no separate
+cache-read count on this route. Incomplete generations require review.
+
+This is a separate experiment. Keep these unofficial file results apart from
+tool-agent runs. The modes differ in available actions and budget accounting.
