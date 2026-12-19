@@ -163,13 +163,16 @@ http {{
     upstream u_clock_admin {{ zone u_clock_admin 64k; server {E.CLOCK_HOST}:{E.CLOCK_ADMIN_PORT} resolve; }}
     # Use a fresh upstream connection so a worker reload cannot race reuse of
     # an idle connection. Client keep-alive still terminates at the gateway.
-    upstream u_lb {{ zone u_lb 64k; server {E.LB_HOST}:{E.LB_PORT} resolve; }}
+    # The LB is also restarted by restart_all. Resolve its single destination
+    # when a request arrives instead of keeping a shared unavailable peer.
     server {{
         listen __PUB_IP__:{GW_PORTS['lb']};
         client_max_body_size 0;
         large_client_header_buffers 4 32k;   # request lines up to 32 KB (long cursors) reach the app
         location / {{
-            proxy_pass http://u_lb;
+            set $lb_target {E.LB_HOST}:{E.LB_PORT};
+            resolver_timeout 2s;
+            proxy_pass http://$lb_target;
             proxy_pass_header Server;
             proxy_http_version 1.1;
             proxy_set_header Connection "close";
