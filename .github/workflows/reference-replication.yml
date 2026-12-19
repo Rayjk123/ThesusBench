@@ -3,7 +3,7 @@ name: Reference replication
 on:
   workflow_dispatch:
   pull_request:
-    types: [opened, reopened]
+    types: [opened, reopened, synchronize]
     branches: [main]
 
 permissions:
@@ -15,6 +15,10 @@ jobs:
       github.event_name == 'workflow_dispatch' ||
       (github.event.pull_request.head.repo.full_name == github.repository &&
        contains(github.event.pull_request.title, '[reference]'))
+    strategy:
+      fail-fast: false
+      matrix:
+        seed: [1, 2, 3]
     runs-on: ubuntu-24.04
     timeout-minutes: 355
     steps:
@@ -33,14 +37,15 @@ jobs:
             docker info --format '{{.ServerVersion}} {{.NCPU}} CPUs {{.MemTotal}} bytes memory'
             df -h .
           } | tee runs/runner.txt
-          uv run --locked --python 3.12 theseus run twitter --stages 1-30 --agent reference --seed 1 --run-id rn-linux
+          uv run --locked --python 3.12 theseus run twitter --stages 1-30 --agent reference --seed ${{ matrix.seed }} --run-id rn-linux
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
-          name: reference-linux
+          name: reference-linux-${{ matrix.seed }}
           path: |
             runs/runner.txt
             runs/rn-linux/run.json
             runs/rn-linux/report.json
             runs/rn-linux/results/*.json
             runs/rn-linux/stages/*/steps.json
+            runs/rn-linux/stages/*/grade/*/*-proxy.json

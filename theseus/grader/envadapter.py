@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import importlib
 import os
+import subprocess
 from typing import Any, Protocol
 
 ENV_VAR = "THESEUS_ENV_ADAPTER"
@@ -50,6 +51,33 @@ class RealEnvAdapter:
 
     def wait_healthy(self, stack: str, timeout_s: float = 120) -> None:
         self._api().wait_healthy(stack, timeout_s)
+
+    def proxy_symptoms(self, stack: str, since: int) -> dict[str, list[str]]:
+        """Batch context only. An nginx error may belong to a different request."""
+        from theseus.env import dockercli
+
+        markers = {
+            "could not be resolved": "dns",
+            "no live upstreams": "no_upstreams",
+            "connect() failed": "connect_failed",
+            "upstream prematurely closed connection": "early_close",
+            "connection reset by peer": "reset",
+            "upstream timed out": "timeout",
+            "worker_connections are not enough": "capacity",
+            "cannot assign requested address": "address_unavailable",
+        }
+        symptoms = {}
+        for service in ("gateway", "lb"):
+            try:
+                proc = dockercli.run(["logs", "--since", str(since), "--tail", "200",
+                                      dockercli.container_name(stack, service)], timeout=5)
+            except (OSError, RuntimeError, subprocess.SubprocessError, UnicodeError):
+                # Diagnostic failures must neither replace a test result nor leak CLI output.
+                symptoms[service] = ["unavailable"]
+                continue
+            text = (proc.stdout + proc.stderr).lower()
+            symptoms[service] = [kind for marker, kind in markers.items() if marker in text]
+        return symptoms
 
     def logs(self, stack: str, service: str, tail: int = 200) -> str:
         from theseus.env import stack as env_stack

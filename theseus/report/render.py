@@ -165,6 +165,22 @@ Regressions count submissions with failures among those that ran regression test
 <tr><td>Per successful change</td>{% for key in ("tokens", "usd", "wall_seconds") %}
 <td>{{ meter(eff.per_success[key]) }}</td>{% endfor %}<td colspan="4"></td></tr>
 </table></div>
+<h3>Token breakdown</h3>
+<p class="muted">Budget tokens include cache reads. Input excluding reads includes cache writes.
+The total excluding reads adds output to that input. Missing cache data is unknown.</p>
+<div class="wrap"><table>
+<tr><th>Stage</th><th>Work</th><th>Cache reads</th><th>Input excluding reads</th><th>Output</th><th>Total excluding reads</th></tr>
+{% for name, row in eff.stages.items()|list + [("Total", eff)] %}
+{% set breakdown = [("All", row.total)] %}
+{% if name == "Total" or row.repair_attempted %}{% set breakdown = breakdown + [("Repair", row.repair)] %}{% endif %}
+{% if name == "Total" %}{% set breakdown = breakdown + [("Per successful change", row.per_success)] %}{% endif %}
+{% for label, used in breakdown %}
+<tr><td>{{ name }}</td><td>{{ label }}</td>
+{% for key in ("tokens_cache_read", "tokens_in_non_cache_read", "tokens_out", "tokens_non_cache_read") %}
+<td>{{ meter(used[key]) }}</td>{% endfor %}</tr>
+{% endfor %}
+{% endfor %}
+</table></div>
 <h2>Source changes</h2>
 <p class="muted">Each submission is compared with its ticket. Stage totals compare the final submission
 with the first ticket. Rewrite fraction is deleted lines divided by starting lines.</p>

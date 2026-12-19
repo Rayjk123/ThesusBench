@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import textwrap
+from pathlib import Path
 
 import pytest
 
@@ -148,6 +149,19 @@ def test_suite_selection(pytester, mini, stage, expected):
     assert d["errors"] == []
     assert by_suite(d["selected"]) == expected
     assert "never" not in r.stdout.str()
+
+
+def test_twitter_password_scan_is_an_isolated_critical_regression(pytester):
+    pack = Path(__file__).resolve().parents[2] / "packs/twitter"
+    security = pack / "stages/04-users-auth/tests/security/test_s4_security.py"
+    records = pytester.path / "security.json"
+    pytester.runpytest("--collect-only", "--import-mode=importlib", str(security),
+                       "--theseus-pack", str(pack), "--theseus-stage", "6",
+                       "--theseus-records", str(records))
+    selected = json.loads(records.read_text())["selected"]
+    scan, = [t for t in selected if t["id"] == "04.security.no_plaintext_password_stored_or_logged"]
+    assert scan["batch"] == "serial"
+    assert scan["critical"] and scan["result_suite"] == "regression"
 
 
 def test_stage2_regression_and_no_retirement_yet(pytester, mini):
