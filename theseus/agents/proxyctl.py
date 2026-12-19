@@ -77,6 +77,8 @@ def start(name: str, agent_network: str, profile: dict[str, Any], cred: Credenti
     }
     if local_model is not None:
         env["LOCAL_MODEL"] = local_model
+        if profile["name"] == "keel":
+            env["LOCAL_CHAT"] = "1"
     if "THESEUS_PROXY_OAUTH_BETA" in os.environ:   # experiments only: which beta value OAuth needs
         env["OAUTH_BETA"] = os.environ["THESEUS_PROXY_OAUTH_BETA"]
     if budget_tokens is not None:

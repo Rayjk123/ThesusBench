@@ -90,6 +90,7 @@ def test_local_ollama_only_allows_pinned_model_and_responses(setup):
     make, log, tmp = setup
     model = "qwen3-coder:30b"
     c, _ = make(provider="openai", local_model=model)
+    assert c.post("/v1/chat/completions", json={"model": model}).status_code == 404
     assert c.get("/v1/models").status_code == 404
     assert c.post("/v1/responses?x=1", json={"model": model}).status_code == 404
     assert c.post("/api/pull", json={"model": model}).status_code == 404
@@ -101,6 +102,48 @@ def test_local_ollama_only_allows_pinned_model_and_responses(setup):
     assert c.post("/v1/responses", json={"model": model, "tools": [{**namespace, "tools": [{"type": "function"}]}]}).status_code == 200
     assert len(_upstream(log)) == 1
     assert _meter(tmp)[0]["requested_model"] == model
+
+
+def test_keel_only_allows_pinned_chat_and_function_tools(setup):
+    make, log, tmp = setup
+    model = "qwen3-coder:30b"
+    c, _ = make(provider="openai", local_model=model, local_chat=True)
+    path = "/v1/chat/completions"
+    body = {"model": model, "messages": []}
+    assert c.get(path).status_code == 404
+    for route in ("/v1/responses", "/api/pull", path + "?x=1", path + "/"):
+        assert c.post(route, json=body).status_code == 404
+    for fields in ({"model": "model:cloud"}, {"web_search_options": {}}, {"tools": None},
+                   {"tools": [{"type": "mcp"}]}, {"tools": [{"type": "web_search"}]},
+                   {"tools": [{"type": "namespace", "tools": [{"type": "mcp"}]}]}):
+        assert c.post(path, json={**body, **fields}).status_code == 403
+    assert not log.exists()
+    assert c.post(path, json=body).status_code == 200
+    assert len(_upstream(log)) == 1
+    assert _meter(tmp)[0]["requested_model"] == model
+
+
+def test_keel_stream_with_usage_and_cache(tmp_path, proxy_mod):
+    model = "qwen3-coder:30b"
+    cfg = proxy_mod.Config.from_env({"LOCAL_MODEL": model, "LOCAL_CHAT": "1", "PROVIDER": "openai",
+                                     "CRED_FILE": str(tmp_path / "cred"), "OUT_DIR": str(tmp_path / "out")})
+    cfg.cred_file.write_text(FAKE_CRED)
+    body = {"model": model, "messages": [], "stream": True, "stream_options": {"include_usage": True},
+            "tools": [{"type": "function", "function": {"name": "bash", "parameters": {"type": "object"}}}]}
+    sse = (b'data: {"choices":[{"delta":{"content":"OK"}}],"usage":null}\n\n'
+           b'data: {"choices":[],"usage":{"prompt_tokens":121,"completion_tokens":7,'
+           b'"prompt_tokens_details":{"cached_tokens":100}}}\n\ndata: [DONE]\n\n')
+
+    def upstream(request):
+        assert request.url.path == "/v1/chat/completions"
+        assert json.loads(request.content) == body
+        return httpx.Response(200, headers={"content-type": "text/event-stream"}, stream=httpx.ByteStream(sse))
+
+    c = TestClient(proxy_mod.make_app(cfg, transport=httpx.MockTransport(upstream)))
+    assert c.post("/v1/chat/completions", json=body).content == sse
+    m, = _meter(tmp_path)
+    assert m["stream"] and m["usage_seen"]
+    assert (m["input"], m["cache_read"], m["output"]) == (21, 100, 7)
 
 
 def test_budget_cutoff_tokens(setup):

@@ -64,6 +64,40 @@ preserves the original attempt receipt even after the operator starts remaining 
 Keep the plan, report, and run receipts with the release evidence. Raw agent transcripts,
 checkpoint data, and Docker logs belong in the restricted run directory.
 
+## Keel with local Ollama
+
+The `keel` profile runs a trusted, committed Keel checkout inside the Docker
+agent sandbox. Use a revision with `agent.ts`, `tools.ts` and `features.ts`.
+Only these three files enter the image. Uncommitted edits and run history
+stay on the host. No Keel code is downloaded by this profile.
+
+```bash
+export THESEUS_KEEL_DIR=/path/to/Keel
+export THESEUS_KEEL_REV="$(git -C "$THESEUS_KEEL_DIR" rev-parse HEAD)"
+uv run --locked theseus agent check keel --model devstral:24b
+uv run --locked theseus run twitter --agent keel --model devstral:24b \
+  --stages 1-5 --seed 1 --minutes 8 --tokens 100000 --usd 0 --retries 2 \
+  --run-id keel-dev-01
+```
+
+The check requires the model to use a tool to create a file in a disposable
+container. A text answer alone fails. Check each installed model before
+running a trajectory. The profile enables all Keel features including native
+tools, limits each invocation to 200 model steps and sends Chat Completions
+requests through the metering proxy. The proxy restricts requests to the
+inspected local model and client-side tools. Use Docker Desktop and local
+Ollama with no cloud models. The local profile requires `--usd 0`.
+
+For a matched pilot, rotate Devstral 24B, Qwen3-Coder 30B and GPT-OSS 20B
+across seeds 1, 2 and 3. Run one trajectory at a time. Each starts from a
+fresh repository and retains its own code through consecutive stages.
+Record the Keel commit and model digest from `local_model` in each
+`stages/NN/agent/agent.json`, plus the image IDs and benchmark revision.
+The proxy is the source of token usage. These practice runs are unofficial.
+Compare Devstral and Qwen against their Codex tool runs under matching
+budgets. A different benchmark revision or harness protocol can also
+influence results.
+
 ## Local Ollama diagnostics
 
 On Docker Desktop with Ollama listening locally on `127.0.0.1:11434`, use installed model

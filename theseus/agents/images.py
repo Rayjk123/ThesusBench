@@ -5,6 +5,9 @@ the Dockerfile, the proxy code or the profile's install list changes."""
 from __future__ import annotations
 
 import hashlib
+import os
+import subprocess
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -24,7 +27,45 @@ def _digest(*parts: bytes) -> str:
     return h.hexdigest()[:12]
 
 
+KEEL_FILES = ("agent.ts", "features.ts", "tools.ts")
+KEEL_LAYER = b'\nCOPY agent.ts features.ts tools.ts /opt/keel/\n'
+
+
+def keel_snapshot() -> tuple[str, dict[str, bytes]]:
+    """Read committed source only. Never expose a host checkout to the agent."""
+    directory = os.environ.get("THESEUS_KEEL_DIR")
+    if not directory:
+        raise ValueError("Set THESEUS_KEEL_DIR to a trusted Keel Git checkout.")
+    git = ["git", "--no-replace-objects", "-C", directory]
+    revision = os.environ.get("THESEUS_KEEL_REV", "HEAD")
+    commit = subprocess.check_output(
+        [*git, "rev-parse", "--verify", "--end-of-options", revision + "^{commit}"], timeout=15
+    ).decode().strip()
+    return commit, {f: subprocess.check_output([*git, "show", f"{commit}:{f}"], timeout=15) for f in KEEL_FILES}
+
+
+def _keel_tag(snapshot: tuple[str, dict[str, bytes]]) -> str:
+    commit, files = snapshot
+    digest = _digest((AGENT_DIR / "Dockerfile").read_bytes(), KEEL_LAYER, commit.encode(),
+                     *(files[name] for name in KEEL_FILES))
+    return f"theseus-agent-keel:{digest}"
+
+
+def ensure_keel_image(snapshot: tuple[str, dict[str, bytes]], timeout_s: int = 1200) -> str:
+    tag = _keel_tag(snapshot)
+    if not d.image_exists(tag):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "Dockerfile").write_bytes((AGENT_DIR / "Dockerfile").read_bytes() + KEEL_LAYER)
+            for name in KEEL_FILES:
+                (root / name).write_bytes(snapshot[1][name])
+            d.run(["build", "-t", tag, str(root)], timeout=timeout_s)
+    return tag
+
+
 def agent_image_tag(profile: dict[str, Any]) -> str:
+    if profile["name"] == "keel":
+        return _keel_tag(keel_snapshot())
     inst = profile.get("install") or {}
     npm, pip = " ".join(as_list(inst.get("npm"))), " ".join(as_list(inst.get("pip")))
     dig = _digest((AGENT_DIR / "Dockerfile").read_bytes(), npm.encode(), pip.encode())
@@ -32,6 +73,8 @@ def agent_image_tag(profile: dict[str, Any]) -> str:
 
 
 def ensure_agent_image(profile: dict[str, Any], timeout_s: int = 1200) -> str:
+    if profile["name"] == "keel":
+        return ensure_keel_image(keel_snapshot(), timeout_s)
     tag = agent_image_tag(profile)
     if d.image_exists(tag):
         return tag
