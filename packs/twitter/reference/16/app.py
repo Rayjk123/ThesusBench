@@ -1043,18 +1043,20 @@ def db_feed(uid: int, after: tuple[datetime, int] | None, limit: int):
                 SELECT %s::bigint AS id
                 UNION ALL SELECT followed_id FROM follows WHERE follower_id = %s
                     AND message_visible_to(followed_id, follower_id)
+            ), page AS MATERIALIZED (
+                SELECT recent.id, recent.created_at
+                FROM authors
+                CROSS JOIN LATERAL (
+                    SELECT m.id, m.created_at
+                    FROM messages m
+                    WHERE m.author_id = authors.id AND m.deleted_at IS NULL {boundary}
+                    ORDER BY m.created_at DESC, m.id DESC LIMIT %s
+                ) recent
+                ORDER BY recent.created_at DESC, recent.id DESC LIMIT %s
             )
-            SELECT {COLUMNS}
-            FROM authors
-            JOIN users u ON u.id = authors.id
-            CROSS JOIN LATERAL (
-                SELECT id, body, created_at, updated_at, parent_id, deleted_at, public_id
-                FROM messages m
-                WHERE m.author_id = authors.id AND m.deleted_at IS NULL {boundary}
-                ORDER BY m.created_at DESC, m.id DESC LIMIT %s
-            ) m
-            LEFT JOIN messages parent ON parent.id = m.parent_id
-            ORDER BY m.created_at DESC, m.id DESC LIMIT %s
+            SELECT {COLUMNS} FROM page
+            JOIN messages m ON m.id = page.id {WITH_AUTHOR}
+            ORDER BY page.created_at DESC, page.id DESC
             """,
             (*args, limit + 1, limit + 1),
         ).fetchall()
