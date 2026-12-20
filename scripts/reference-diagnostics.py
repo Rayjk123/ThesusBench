@@ -40,14 +40,43 @@ def monitor(root: Path):
             time.sleep(10)
 
 
+def postgres_throttling(path: Path) -> dict:
+    """Count throttled CPU periods within each attempt, excluding container resets."""
+    previous, totals = {}, {}
+    if not path.exists():
+        return totals
+    for line in path.read_text().splitlines():
+        try:
+            sample = json.loads(line)
+            stage, attempt = sample["stage"].split("/")
+            current = sample["containers"]["rn-linux-production-postgres-1"]
+            key = stage, attempt, current["id"]
+            old = previous.get(key)
+            previous[key] = current
+            if old is None:
+                continue
+            periods = current["nr_periods"] - old["nr_periods"]
+            throttled = current["nr_throttled"] - old["nr_throttled"]
+        except (ValueError, KeyError):
+            continue
+        if periods > 0 and throttled >= 0:
+            counts = totals.setdefault(stage, {}).setdefault(attempt, {"periods": 0, "throttled": 0})
+            counts["periods"] += periods
+            counts["throttled"] += throttled
+    return totals
+
+
 def report(root: Path):
     """Publish only aggregate measurements. Exclude logs, write IDs and response data."""
     stages = {}
+    cpu = postgres_throttling(root / "cpu.jsonl")
     for path in sorted((root / "rn-linux/stages").glob("??/load/result.json")):
         extra = json.loads(path.read_text())["extra"]
         stages[path.parent.parent.name] = {
             key: extra.get(key) for key in ("chosen_attempt", "checks", "windows", "dropped_iterations", "attempts")
         }
+    for stage, data in stages.items():
+        data["postgres_cpu"] = cpu.get(stage, {})
     (root / "load-summary.json").write_text(json.dumps(stages, indent=2) + "\n")
 
 

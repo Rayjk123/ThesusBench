@@ -55,6 +55,8 @@ GW_PORTS = {
 REPLICA_CPUS = 1.0
 REPLICA_MEM = "512m"
 SERVICE_CPUS = 1.0
+POSTGRES_CPUS = 2.0
+RESOURCE_PROFILE = f"v2-pg{POSTGRES_CPUS:g}-service{SERVICE_CPUS:g}-replica{REPLICA_CPUS:g}"
 
 
 def free_port() -> int:
@@ -319,9 +321,9 @@ def compose_dict(spec: StackSpec, conf_dir: Path) -> dict:
         "image": POSTGRES_IMAGE,
         "environment": {"POSTGRES_USER": "app", "POSTGRES_PASSWORD": "app", "POSTGRES_DB": "app"},
         "volumes": ["pgdata:/var/lib/postgresql/data"],
-        # Services get one CPU like each replica. Uncapped, Postgres on a fast host sorts
-        # 100k rows in ~5-8 ms, which hides a missing index from the load test.
-        "cpus": SERVICE_CPUS,
+        # Keep a finite budget for index-sensitive load tests while allowing
+        # concurrent feeds and writes to share two CPUs.
+        "cpus": POSTGRES_CPUS,
         "healthcheck": {"test": ["CMD-SHELL", "pg_isready -U app -d app -h 127.0.0.1"],
                         "interval": "1s", "timeout": "3s", "retries": 60},
         "restart": "unless-stopped",

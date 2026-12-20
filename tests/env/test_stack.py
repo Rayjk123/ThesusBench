@@ -54,6 +54,12 @@ def test_now_proxy_follows_clock_admin(stack):
     assert httpx.get(ep["clock_admin"] + "/admin/state").json()["frozen"] is False
 
 
+def test_database_cpu_limits_read_back(stack):
+    for service, cpus in (("postgres", 2), ("mongo", 1)):
+        config = d.inspect(d.container_name(stack, service))["HostConfig"]
+        assert config["NanoCpus"] == cpus * 1_000_000_000
+
+
 def test_replica_limits_read_back(stack):
     for r in ("app-1", "app-2"):
         hc = d.inspect(d.container_name(stack, r))["HostConfig"]

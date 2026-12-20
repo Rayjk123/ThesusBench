@@ -147,6 +147,17 @@ For a separate Linux host, dispatch **Reference replication** or include
 The workflow runs seeds 1–3 in separate jobs, records each host and uploads partial
 evidence on failure. A timeout leaves subsequent stages unmeasured.
 
+Local and CI runs use the same Docker CPU limits. Profile
+`v2-pg2-service1-replica1` caps PostgreSQL at two CPUs, MongoDB and each
+optional database or broker at one CPU, and each application replica at one CPU.
+These limits do not reserve host capacity. Check `inputs.resource_profile` in
+`run.json` before comparing performance. Earlier unlabelled runs may use the
+one-CPU PostgreSQL limit. Keep their performance results separate.
+The Linux reference workflow records CPU usage and throttling counters in
+`cpu.jsonl` every ten seconds during load attempts across stages 1–30.
+In `load-summary.json`, each stage's `postgres_cpu` lists observed periods and
+throttled periods per attempt. An empty object means no usable samples.
+
 For local pilots, use installed Ollama models only. Alternate model order across
 the three ledger seeds. The ledger seed controls benchmark data, not model sampling.
 Each stage shares eight minutes and 100,000 tokens across up to three submissions.

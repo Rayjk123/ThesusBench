@@ -151,6 +151,7 @@ def _run(tmp, stages=(1, 2, 3), **kw):
 
 def test_continuous_run_horizon_3(tmp_path):
     o, meta, steps = _run(tmp_path)
+    assert meta["inputs"]["resource_profile"] == "v2-pg2-service1-replica1"
     assert meta["horizon"] == 3 and meta["verdicts"] == {"01": "pass", "02": "pass", "03": "pass"}
     d = o.dir
     for n in ("01", "02", "03"):

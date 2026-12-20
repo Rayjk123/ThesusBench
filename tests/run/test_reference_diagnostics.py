@@ -28,3 +28,20 @@ def test_summary_preserves_per_operation_measurements_only(tmp_path):
     assert "private" not in summary
     assert json.loads(summary)["05"]["windows"] == timings
     assert json.loads(summary)["05"]["dropped_iterations"] == 6
+
+
+def test_throttling_separates_containers_and_attempts(tmp_path):
+    path = tmp_path / "cpu.jsonl"
+
+    def row(attempt, cid, periods, throttled):
+        return json.dumps({"stage": f"07/attempt-{attempt}", "containers": {
+            "rn-linux-production-postgres-1": {
+                "id": cid, "nr_periods": periods, "nr_throttled": throttled}}})
+
+    path.write_text("\n".join([row(1, "a", 20, 5), '{"sample_failed":true}',
+                               row(1, "a", 120, 10), row(1, "b", 500, 30),
+                               row(1, "b", 550, 33), row(2, "b", 750, 80),
+                               row(2, "b", 800, 81), '{"partial":']))
+    assert diag["postgres_throttling"](path) == {"07": {
+        "attempt-1": {"periods": 150, "throttled": 8},
+        "attempt-2": {"periods": 50, "throttled": 1}}}
