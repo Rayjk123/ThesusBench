@@ -1,0 +1,11 @@
+--- a/app.py
++++ b/app.py
+@@ -782,8 +782,6 @@
+ @app.get("/users/{username}/messages")
+ async def list_user_messages(username: str, request: Request) -> Response:
+     """Order of checks: offset, then the user (404), then limit and cursor."""
+-    if any(key == "offset" or key.startswith("offset[") for key in request.query_params):
+-        list_params(request)   # raises offset_not_supported
+     uid = await run_in_threadpool(db_user_id, username) if USERNAME_RE.fullmatch(username) else None
+     if uid is None:
+         raise ApiError(404, "not_found", "user not found")

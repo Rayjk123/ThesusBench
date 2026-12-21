@@ -6,7 +6,7 @@ from itertools import accumulate
 
 import httpx
 
-from theseus.data.seed import FollowsSpec, SeedError
+from theseus.data.seed import FollowsSpec, SeedError, seed_progress
 from theseus.packloader.auth import bearer
 
 
@@ -61,9 +61,11 @@ def seed_follows(lb: str, spec: FollowsSpec, users: list[dict], transport=None) 
     edges = iter(follow_edges(len(users), spec))
 
     async def run():
+        completed = 0
         limits = httpx.Limits(max_connections=spec.concurrency, max_keepalive_connections=spec.concurrency)
         async with httpx.AsyncClient(base_url=lb, timeout=30, limits=limits, transport=transport) as client:
             async def worker():
+                nonlocal completed
                 for source, target in edges:
                     path = f"/users/{users[target]['username']}/follow"
                     headers = bearer(users[source]["token"])
@@ -71,6 +73,8 @@ def seed_follows(lb: str, spec: FollowsSpec, users: list[dict], transport=None) 
                         try:
                             response = await client.put(path, headers=headers)
                             if response.status_code == 204:
+                                completed += 1
+                                seed_progress("follows", completed, spec.target_total, completed - 1)
                                 break
                             last = f"HTTP {response.status_code}"
                             if response.status_code < 500 and response.status_code != 429:

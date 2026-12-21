@@ -1,0 +1,66 @@
+name: Reference replication
+
+on:
+  workflow_dispatch:
+  pull_request:
+    types: [opened, reopened, synchronize]
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  twitter:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.pull_request.head.repo.full_name == github.repository &&
+       contains(github.event.pull_request.title, '[reference]'))
+    strategy:
+      fail-fast: false
+      matrix:
+        seed: [1, 2, 3]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: pipx install uv==0.13.9
+      - run: uv sync --locked --all-extras --python 3.12
+      - name: Record host and run a fresh reference trajectory
+        timeout-minutes: 335
+        run: |
+          mkdir -p runs
+          {
+            git rev-parse HEAD
+            uname -sm
+            lscpu | rg "Model name|Hypervisor vendor|CPU MHz" || true
+            docker info --format '{{.ServerVersion}} {{.NCPU}} CPUs {{.MemTotal}} bytes memory'
+            df -h .
+          } | tee runs/runner.txt
+          python3 scripts/reference-diagnostics.py monitor &
+          monitor=$!
+          stop_monitor() {
+            local status=$?
+            kill "$monitor" 2>/dev/null || true
+            wait "$monitor" 2>/dev/null || true
+            exit "$status"
+          }
+          trap stop_monitor EXIT
+          THESEUS_SEED_PROGRESS=1 uv run --locked --python 3.12 theseus run twitter --stages 1-30 --agent reference --seed ${{ matrix.seed }} --run-id rn-linux
+      - name: Summarize per-operation latency and load generator shortfalls
+        if: always()
+        run: python3 scripts/reference-diagnostics.py report
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: reference-linux-${{ matrix.seed }}
+          path: |
+            runs/runner.txt
+            runs/load-summary.json
+            runs/cpu.jsonl
+            runs/rn-linux/run.json
+            runs/rn-linux/report.json
+            runs/rn-linux/results/*.json
+            runs/rn-linux/stages/*/steps.json
+            runs/rn-linux/stages/*/grade/*/*-proxy.json

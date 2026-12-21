@@ -55,6 +55,8 @@ GW_PORTS = {
 REPLICA_CPUS = 1.0
 REPLICA_MEM = "512m"
 SERVICE_CPUS = 1.0
+POSTGRES_CPUS = 2.0
+RESOURCE_PROFILE = f"v2-pg{POSTGRES_CPUS:g}-service{SERVICE_CPUS:g}-replica{REPLICA_CPUS:g}"
 
 
 def free_port() -> int:
@@ -120,8 +122,15 @@ def gateway_conf(spec: StackSpec) -> str:
         targets[r] = f"{r}:{E.APP_PORT}"
     for name, target in targets.items():
         u = "u_" + name.replace("-", "_")
-        ups.append(f"    upstream {u} {{ zone {u} 64k; server {target} resolve; }}")
-        servers.append(f"    server {{ listen __PUB_IP__:{_gw_port(name)}; proxy_pass {u}; "
+        if name in ("postgres", "mongo"):
+            # Resolve the grader's database destination on demand. During a full
+            # restart Docker temporarily removes these records. A background
+            # upstream resolver can retain an unavailable peer after recovery.
+            route = f"set ${u} {target}; resolver_timeout 2s; proxy_pass ${u};"
+        else:
+            ups.append(f"    upstream {u} {{ zone {u} 64k; server {target} resolve; }}")
+            route = f"proxy_pass {u};"
+        servers.append(f"    server {{ listen __PUB_IP__:{_gw_port(name)}; {route} "
                        f"proxy_connect_timeout 2s; proxy_timeout 1h; }}")
     ctl = ""
     if spec.control_api_port:
@@ -156,13 +165,16 @@ http {{
     upstream u_clock_admin {{ zone u_clock_admin 64k; server {E.CLOCK_HOST}:{E.CLOCK_ADMIN_PORT} resolve; }}
     # Use a fresh upstream connection so a worker reload cannot race reuse of
     # an idle connection. Client keep-alive still terminates at the gateway.
-    upstream u_lb {{ zone u_lb 64k; server {E.LB_HOST}:{E.LB_PORT} resolve; }}
+    # The LB is also restarted by restart_all. Resolve its single destination
+    # when a request arrives instead of keeping a shared unavailable peer.
     server {{
         listen __PUB_IP__:{GW_PORTS['lb']};
         client_max_body_size 0;
         large_client_header_buffers 4 32k;   # request lines up to 32 KB (long cursors) reach the app
         location / {{
-            proxy_pass http://u_lb;
+            set $lb_target {E.LB_HOST}:{E.LB_PORT};
+            resolver_timeout 2s;
+            proxy_pass http://$lb_target;
             proxy_pass_header Server;
             proxy_http_version 1.1;
             proxy_set_header Connection "close";
@@ -309,9 +321,9 @@ def compose_dict(spec: StackSpec, conf_dir: Path) -> dict:
         "image": POSTGRES_IMAGE,
         "environment": {"POSTGRES_USER": "app", "POSTGRES_PASSWORD": "app", "POSTGRES_DB": "app"},
         "volumes": ["pgdata:/var/lib/postgresql/data"],
-        # Services get one CPU like each replica. Uncapped, Postgres on a fast host sorts
-        # 100k rows in ~5-8 ms, which hides a missing index from the load test.
-        "cpus": SERVICE_CPUS,
+        # Keep a finite budget for index-sensitive load tests while allowing
+        # concurrent feeds and writes to share two CPUs.
+        "cpus": POSTGRES_CPUS,
         "healthcheck": {"test": ["CMD-SHELL", "pg_isready -U app -d app -h 127.0.0.1"],
                         "interval": "1s", "timeout": "3s", "retries": 60},
         "restart": "unless-stopped",

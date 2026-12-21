@@ -41,6 +41,7 @@ def _assert_error(r, status, code):
     assert r.json()["error"]["code"] == code, r.text[:300]
 
 
+@pytest.mark.serial  # Scan both databases and replica logs without concurrent writes from other tests.
 @pytest.mark.critical
 def test_no_plaintext_password_stored_or_logged(api, find_plaintext):
     anon = api.anonymous()

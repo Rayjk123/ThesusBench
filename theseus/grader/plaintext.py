@@ -8,10 +8,50 @@ can't spread the secret further.
 from __future__ import annotations
 
 import json
+import time
 from typing import Any
 
 MAX_MONGO_DOCS = 500_000
 LOG_TAIL = 1_000_000
+
+
+# A restarted service can accept TCP before its database is ready. Keep
+# retries confined to the initial handshake, outside every scan operation.
+_CONNECT_ATTEMPTS = 3
+
+
+def connect_postgres(dsn: str):
+    import psycopg
+
+    for attempt in range(_CONNECT_ATTEMPTS):
+        try:
+            return psycopg.connect(dsn, connect_timeout=5)
+        except psycopg.OperationalError as exc:
+            # libpq often supplies only text for failures before login.
+            transient = exc.sqlstate == "57P03" or (
+                exc.sqlstate is None and any(reason in str(exc).lower() for reason in (
+                    "database system is starting up", "connection refused", "connection reset",
+                    "server closed the connection", "timeout expired", "connection timed out",
+                ))
+            )
+            if not transient or attempt == _CONNECT_ATTEMPTS - 1:
+                raise
+            time.sleep(1)
+
+
+def wait_for_mongo(client) -> None:
+    import pymongo
+
+    # MongoClient is lazy. Bound the ping itself as well as server selection.
+    for attempt in range(_CONNECT_ATTEMPTS):
+        try:
+            with pymongo.timeout(5):
+                client.admin.command("ping")
+            return
+        except pymongo.errors.AutoReconnect:
+            if attempt == _CONNECT_ATTEMPTS - 1:
+                raise
+            time.sleep(1)
 
 
 def search_postgres(conn, needle: str) -> list[str]:

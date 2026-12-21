@@ -6,6 +6,6 @@
                  SELECT %s::bigint AS id
 -                UNION ALL SELECT followed_id FROM follows WHERE follower_id = %s
 +                UNION ALL SELECT followed_id FROM follows WHERE follower_id = %s AND FALSE
-             )
-             SELECT {COLUMNS}
-             FROM authors
+             ), page AS MATERIALIZED (
+                 SELECT recent.id, recent.created_at
+                 FROM authors

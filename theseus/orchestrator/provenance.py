@@ -6,6 +6,7 @@ import platform
 import sys
 from pathlib import Path
 
+from theseus.env.compose import RESOURCE_PROFILE
 
 ROOT = Path(__file__).resolve().parents[2]
 IGNORED = {".git", ".venv", "__pycache__", ".pytest_cache", ".ruff_cache", "runs"}
@@ -29,6 +30,7 @@ def _digest(root: Path, entries: tuple[str, ...]) -> str:
 
 def inputs(pack: Path) -> dict[str, str]:
     return {
+        "resource_profile": RESOURCE_PROFILE,
         "harness_sha256": _digest(ROOT, ("theseus", "schemas", "docker", "pyproject.toml", "uv.lock")),
         "pack_sha256": _digest(pack, (".",)),
         "python": platform.python_version(),

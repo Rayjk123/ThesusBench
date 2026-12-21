@@ -105,3 +105,34 @@ def test_twitter_stage4_seed_spec():
     spec = S.load_spec(p)
     assert spec.target_total == 10_000 and spec.users.target_total == 1000
     assert auth.stage_auth_on(p)
+
+
+def test_seed_progress_is_opt_in_and_reports_counts_only(monkeypatch, capsys):
+    monkeypatch.delenv("THESEUS_SEED_PROGRESS", raising=False)
+    S.seed_progress("follows", 10000, 200001, 9999)
+    assert not capsys.readouterr().err
+    monkeypatch.setenv("THESEUS_SEED_PROGRESS", "1")
+    S.seed_progress("follows", 10000, 200001, 9999)
+    S.seed_progress("follows", 10001, 200001, 10000)
+    S.seed_progress("user attempts", 10112, 200002, 9728)
+    fs = FakeStack(stage=4)
+    S.seed_users("http://app", S.UsersSpec(target_total=3, concurrency=2), [], transport=fs.app_transport())
+    assert capsys.readouterr().err.splitlines() == [
+        "Reference seed | follows 10000/200001",
+        "Reference seed | user attempts 10112/200002",
+        "Reference seed | user attempts 3/3",
+    ]
+
+
+def test_follow_progress_counts_completed_edges_not_retries(monkeypatch, capsys):
+    import httpx
+
+    from theseus.data.follow_seed import seed_follows
+
+    monkeypatch.setenv("THESEUS_SEED_PROGRESS", "1")
+    codes = iter((503, 204, 204))
+    transport = httpx.MockTransport(lambda request: httpx.Response(next(codes)))
+    users = [{"username": f"private{i}", "token": "private"} for i in range(3)]
+    spec = S.FollowsSpec(target_total=2, largest_inbound=2, max_outbound=1, concurrency=1)
+    assert seed_follows("http://app", spec, users, transport)["ensured"] == 2
+    assert capsys.readouterr().err == "Reference seed | follows 2/2\n"

@@ -2243,6 +2243,7 @@ def fetch_feed(conn, uid: int, after: tuple[datetime, int] | None, limit: int, t
     elif tier == "reply":
         boundary += " AND m.parent_id IS NOT NULL"
     edge = (slug, *(after or ()))
+    # Build both directions of the block list once per page. Both IDs are NOT NULL.
     page_size = limit + 1
     rank_filter = ""
     if boosted is not None:
@@ -2273,7 +2274,12 @@ def fetch_feed(conn, uid: int, after: tuple[datetime, int] | None, limit: int, t
             SELECT %s::bigint AS id, 9223372036854775807::bigint AS ceiling
             UNION ALL
             SELECT followed_id, followed_message_ceiling FROM follows
-             WHERE follower_id = %s AND message_visible_to(followed_id, follower_id)
+             WHERE follower_id = %s
+               AND followed_id NOT IN (
+                   SELECT blocked_id FROM user_blocks WHERE blocker_id = %s
+                   UNION ALL
+                   SELECT blocker_id FROM user_blocks WHERE blocked_id = %s
+               )
         ), authors AS (
             SELECT * FROM sources {rank_filter}
         ), pulled AS (
@@ -2284,14 +2290,15 @@ def fetch_feed(conn, uid: int, after: tuple[datetime, int] | None, limit: int, t
                   {fanout_boundary} {boundary}
                 ORDER BY m.created_at DESC, m.id DESC LIMIT %s
             ) recent
-        ) {pushed}, page AS (
+        ) {pushed}, page AS MATERIALIZED (
             {candidates}
             ORDER BY created_at DESC, id DESC LIMIT %s
         )
         SELECT {COLUMNS} FROM page JOIN messages m ON m.id = page.id {WITH_AUTHOR}
         ORDER BY page.created_at DESC, page.id DESC
         """,
-        (uid, uid, *((boosted,) if boosted is not None else ()), *edge, page_size, *delivery_params, page_size),
+        (uid, uid, uid, uid, *((boosted,) if boosted is not None else ()), *edge, page_size, *delivery_params, page_size),
+        binary=True,
     ).fetchall()
 
 

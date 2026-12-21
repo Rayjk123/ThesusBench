@@ -30,8 +30,10 @@ from __future__ import annotations
 import asyncio
 import json
 import math
+import os
 import random
 import re
+import sys
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -235,6 +237,12 @@ def seed_username(i: int) -> str:
     return f"seed{i:06d}"
 
 
+def seed_progress(kind: str, done: int, target: int, previous: int) -> None:
+    """Report aggregate milestones only, keeping credentials out of CI logs."""
+    if (done == target or done // 10_000 > previous // 10_000) and os.getenv("THESEUS_SEED_PROGRESS") == "1":
+        print(f"Reference seed | {kind} {done}/{target}", file=sys.stderr, flush=True)
+
+
 def seed_users(lb: str, spec: UsersSpec, have: list[dict], transport=None) -> tuple[list[dict], dict]:
     """Top the seeded users up to ``spec.target_total`` through the API: sign up, then log in
     to get a token. A worker pool runs them side by side, since the slow password hash makes
@@ -293,6 +301,7 @@ def seed_users(lb: str, spec: UsersSpec, have: list[dict], transport=None) -> tu
             for first in range(start, stop, batch_size):
                 batch = range(first, min(first + batch_size, stop))
                 made.extend(u for u in ex.map(one, batch) if u is not None)
+                seed_progress("user attempts", batch.stop, stop, first)
     finally:
         for c in clients:
             c.close()

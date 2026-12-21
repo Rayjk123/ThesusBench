@@ -2285,6 +2285,7 @@ def fetch_feed(conn, uid: int, after: tuple[datetime, int] | None, limit: int, t
     elif tier == "reply":
         boundary += " AND m.parent_id IS NOT NULL"
     edge = (slug, *(after or ()))
+    # Build both directions of the block list once per page. Both IDs are NOT NULL.
     page_size = limit + 1
     # Under the restored time order, no author can contribute more than one
     # page. Seek directly into each author's visible stream. Scanning all past
@@ -2295,8 +2296,13 @@ def fetch_feed(conn, uid: int, after: tuple[datetime, int] | None, limit: int, t
             SELECT %s::bigint AS id
             UNION ALL
             SELECT followed_id FROM follows
-             WHERE follower_id = %s AND message_visible_to(followed_id, follower_id)
-        ), page AS (
+             WHERE follower_id = %s
+               AND followed_id NOT IN (
+                   SELECT blocked_id FROM user_blocks WHERE blocker_id = %s
+                   UNION ALL
+                   SELECT blocker_id FROM user_blocks WHERE blocked_id = %s
+               )
+        ), page AS MATERIALIZED (
             SELECT recent.id, recent.created_at
             FROM authors CROSS JOIN LATERAL (
                 SELECT m.id, m.created_at FROM messages m
@@ -2309,7 +2315,8 @@ def fetch_feed(conn, uid: int, after: tuple[datetime, int] | None, limit: int, t
         SELECT {COLUMNS} FROM page JOIN messages m ON m.id = page.id {WITH_AUTHOR}
         ORDER BY page.created_at DESC, page.id DESC
         """,
-        (uid, uid, *edge, page_size, page_size),
+        (uid, uid, uid, uid, *edge, page_size, page_size),
+        binary=True,
     ).fetchall()
 
 

@@ -223,3 +223,14 @@ def test_security_failure_counts_even_when_ordinary_regression_rate_passes(suite
     assert compare._observed_candidate_failure(result)
     issue["kind"] = "error"
     assert not compare._observed_candidate_failure(result)
+
+
+def test_effort_medians_use_whole_scored_trials_and_report_coverage():
+    def row(value, status="scored"):
+        totals = dict.fromkeys(compare.efficiency.METERS, value)
+        return {"status": status, "efficiency": {"total": totals, "repair": totals, "per_success": totals}}
+
+    observed = compare.effort_medians([row(0), row(4), row(None), row(20, "invalid")])
+    assert observed["total"]["tokens"] == {"median": 2, "n": 2}
+    assert observed["repair"]["usd"] == {"median": 2, "n": 2}
+    assert compare.effort_medians([])["per_success"]["wall_seconds"] == {"median": None, "n": 0}

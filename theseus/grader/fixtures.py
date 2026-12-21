@@ -101,7 +101,8 @@ def poll_until(fn: Callable[[], Any], within: float = 1.0, interval: float = 0.0
 
 
 class DbReadonly:
-    def __init__(self, endpoints: dict[str, Any]):
+    def __init__(self, endpoints: dict[str, Any], *, wait_for_restart: bool = False):
+        self._wait_for_restart = wait_for_restart
         self._ep = endpoints
         self._pg = None
         self._mongo = None
@@ -114,7 +115,12 @@ class DbReadonly:
             dsn = self._ep.get("postgres_dsn")
             if not dsn:
                 raise RuntimeError("endpoints.json has no postgres_dsn")
-            self._pg = psycopg.connect(dsn, connect_timeout=5)
+            if self._wait_for_restart:
+                from theseus.grader.plaintext import connect_postgres
+
+                self._pg = connect_postgres(dsn)
+            else:
+                self._pg = psycopg.connect(dsn, connect_timeout=5)
             self._pg.read_only = True
         return self._pg
 
@@ -126,7 +132,16 @@ class DbReadonly:
             url = self._ep.get("mongo_url")
             if not url:
                 raise RuntimeError("endpoints.json has no mongo_url")
-            self._mongo = pymongo.MongoClient(url, serverSelectionTimeoutMS=5000)
+            client = pymongo.MongoClient(url, serverSelectionTimeoutMS=5000)
+            if self._wait_for_restart:
+                from theseus.grader.plaintext import wait_for_mongo
+
+                try:
+                    wait_for_mongo(client)
+                except BaseException:
+                    client.close()
+                    raise
+            self._mongo = client
         return self._mongo.get_default_database()
 
     def close(self) -> None:
@@ -309,7 +324,7 @@ def find_plaintext(request, theseus_endpoints):
     Use a needle unique to the test (a fresh password)."""
     from theseus.grader.plaintext import search_everywhere
 
-    db = DbReadonly(theseus_endpoints)
+    db = DbReadonly(theseus_endpoints, wait_for_restart=True)
     adapter = load_adapter(_state(request).env_adapter)
 
     def find(needle: str) -> list[str]:

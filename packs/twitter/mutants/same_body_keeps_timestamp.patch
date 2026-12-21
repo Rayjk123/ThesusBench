@@ -1,0 +1,13 @@
+--- a/app.py
++++ b/app.py
+@@ -290,7 +290,8 @@
+     now = clock_now()
+     with pool.connection() as conn:
+         row = conn.execute(
+-            f"UPDATE messages SET body = %s, updated_at = %s WHERE id = %s RETURNING {COLUMNS}",
+-            (body, now, mid),
++            f"UPDATE messages SET body = %s, updated_at = CASE WHEN body = %s THEN updated_at ELSE %s END "
++            f"WHERE id = %s RETURNING {COLUMNS}",
++            (body, body, now, mid),
+         ).fetchone()
+     return to_message(row) if row else None
