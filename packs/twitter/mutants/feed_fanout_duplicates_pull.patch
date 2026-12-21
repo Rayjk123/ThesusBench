@@ -1,7 +1,7 @@
 --- a/app.py
 +++ b/app.py
-@@ -1149,3 +1149,3 @@
-             ), page AS (
+@@ -1172,3 +1172,3 @@
+             ), page AS MATERIALIZED (
 -                SELECT * FROM pulled UNION ALL SELECT * FROM pushed
 +                SELECT * FROM pulled UNION ALL SELECT * FROM pulled UNION ALL SELECT * FROM pushed
                  ORDER BY created_at DESC, id DESC LIMIT %s

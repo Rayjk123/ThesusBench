@@ -7,3 +7,4 @@ redis==5.2.1
 aio-pika==9.5.4
 uvloop==0.21.0
 httptools==0.6.4
+orjson==3.10.12
