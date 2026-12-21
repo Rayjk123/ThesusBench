@@ -45,3 +45,59 @@ def test_throttling_separates_containers_and_attempts(tmp_path):
     assert diag["postgres_throttling"](path) == {"07": {
         "attempt-1": {"periods": 150, "throttled": 8},
         "attempt-2": {"periods": 50, "throttled": 1}}}
+
+
+def test_progress_logs_starts_steps_and_verdict_once(tmp_path, capsys):
+    progress = diag["ReferenceProgress"](tmp_path, now=0)
+    stage = tmp_path / "01"
+    stage.mkdir()
+    steps = stage / "steps.json"
+    steps.write_text('{"partial":')
+    progress.poll(now=2)
+    assert capsys.readouterr().out.splitlines() == ["Reference progress | stage 01 started"]
+
+    present = {"step": 1, "name": "present", "status": "ok", "seconds": 1.2}
+    steps.write_text(json.dumps({"steps": [present]}))
+    progress.poll(now=4)
+    assert capsys.readouterr().out.splitlines() == [
+        "Reference progress | stage 01 step 01 present ok (1.2s)",
+    ]
+
+    steps.write_text(json.dumps({"steps": [present, {
+        "step": 2, "name": "agent", "status": "failed", "message": "::error::private",
+        "traceback": "private traceback",
+    }], "verdict": "error", "grader_errors": ["private grader error"]}))
+    progress.poll(now=6)
+    progress.poll(now=8)
+    assert capsys.readouterr().out.splitlines() == [
+        "Reference progress | stage 01 step 02 agent failed",
+        "Reference progress | stage 01 verdict error",
+    ]
+
+
+def test_progress_bounds_fields_and_reports_heartbeat(tmp_path, capsys):
+    progress = diag["ReferenceProgress"](tmp_path, now=0)
+    progress.poll(now=59)
+    assert not capsys.readouterr().out
+    progress.poll(now=60)
+    assert capsys.readouterr().out.splitlines() == [
+        "Reference progress | heartbeat | last update: waiting for stage 01",
+    ]
+
+    stage = tmp_path / "30"
+    stage.mkdir()
+    (stage / "steps.json").write_text(json.dumps({"steps": [
+        {"step": 1, "name": "present\n::error::private", "status": "ok"},
+        {"step": 1, "name": "present", "status": ["private"]},
+        {"step": 0, "name": "present", "status": "ok"},
+        {"step": 10, "name": "load", "status": "unavailable", "seconds": 123456789},
+    ], "verdict": "pass\n::error::private"}))
+    progress.poll(now=120)
+    progress.poll(now=179)
+    progress.poll(now=180)
+    progress.poll(now=181)
+    assert capsys.readouterr().out.splitlines() == [
+        "Reference progress | stage 30 started",
+        "Reference progress | stage 30 step 10 load unavailable",
+        "Reference progress | heartbeat | last update: stage 30 step 10 load unavailable",
+    ]

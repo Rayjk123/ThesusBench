@@ -40,8 +40,14 @@ jobs:
           } | tee runs/runner.txt
           python3 scripts/reference-diagnostics.py monitor &
           monitor=$!
-          trap 'kill "$monitor" 2>/dev/null || true' EXIT
-          uv run --locked --python 3.12 theseus run twitter --stages 1-30 --agent reference --seed ${{ matrix.seed }} --run-id rn-linux
+          stop_monitor() {
+            local status=$?
+            kill "$monitor" 2>/dev/null || true
+            wait "$monitor" 2>/dev/null || true
+            exit "$status"
+          }
+          trap stop_monitor EXIT
+          THESEUS_SEED_PROGRESS=1 uv run --locked --python 3.12 theseus run twitter --stages 1-30 --agent reference --seed ${{ matrix.seed }} --run-id rn-linux
       - name: Summarize per-operation latency and load generator shortfalls
         if: always()
         run: python3 scripts/reference-diagnostics.py report

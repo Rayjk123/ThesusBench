@@ -146,6 +146,12 @@ For a separate Linux host, dispatch **Reference replication** or include
 `[reference]` in the title when opening a same-repository pull request. Further pushes also run the matrix.
 The workflow runs seeds 1–3 in separate jobs, records each host and uploads partial
 evidence on failure. A timeout leaves subsequent stages unmeasured.
+Each seed's **Record host and run a fresh reference trajectory** log shows
+stage starts, completed step names and statuses, and final stage verdicts as
+the run progresses. Large seed operations report aggregate user attempts and
+completed follows at 10,000-record milestones. After a minute without a new
+step or verdict, a heartbeat repeats the
+last observed milestone. Step details and error messages stay in the run evidence.
 
 Local and CI runs use the same Docker CPU limits. Profile
 `v2-pg2-service1-replica1` caps PostgreSQL at two CPUs, MongoDB and each
