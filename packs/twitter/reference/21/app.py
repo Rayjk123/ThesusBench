@@ -24,7 +24,6 @@ import aio_pika
 import httpx
 import orjson
 import redis
-from fastapi import FastAPI, Request
 from fastapi import APIRouter, Depends, FastAPI, Request
 from fastapi.responses import Response
 from psycopg_pool import ConnectionPool
